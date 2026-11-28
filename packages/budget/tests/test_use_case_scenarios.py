@@ -20,11 +20,21 @@ without one are listed in `test_every_positive_scenario_declares_its_counterfact
 when that number is wrong in either direction -- so the claim above cannot drift from the code
 again, and nobody has to count.
 
-Two of the seven may stay unpaired on purpose. `energy_the_whole_audit_runs_with_networking_refused`
-has no negative: "it runs with networking allowed" falsifies nothing.
+Two of the seven stay unpaired as *scenarios*, and one of them is no longer unfalsifiable.
+
+`energy_the_whole_audit_runs_with_networking_refused` has no sibling scenario -- "it runs with
+networking allowed" falsifies nothing -- so the claim was sharpened instead of paired. What an
+operator inside an OT boundary is asking is not whether one run opened a socket but whether anything
+in the code can, and that is now held statically by
+`packages/core/tests/test_no_module_can_reach_the_network.py`, over every module in every package,
+with its own planted negative. This scenario stays as the runtime half. No count is repeated here:
+that file derives which modules it walked and asserts the set, and a figure typed into this
+docstring would be wrong the first time a package is added and would say nothing when it was.
+
 `banking_the_json_record_carries_the_four_things_the_page_promises` asserts that fields are present,
-where the negative is a question about the schema rather than a scenario to build. For those two the
-honest move is to sharpen what the page promises, not to invent a case that passes.
+where the negative is a question about the schema rather than a scenario to build. That one is still
+waiting for the same treatment: sharpen what the page promises rather than invent a case that
+passes.
 
 Times are fixed rather than read from the clock. `test_world.py` takes them from the clock because
 the findings it covers are read out of git, whose times have to agree with the transcript's. Nothing
@@ -549,6 +559,12 @@ def test_energy_the_whole_audit_runs_with_networking_refused(
     import. This is the other half and a different question: the real `audit` command, on a real
     session, with the socket layer refusing to open anything. The control below matters as much as
     the test -- without it, "no socket was opened" is equally what a block that never bit would say.
+
+    And this proves it of ONE run on ONE session, which is less than the page implies.
+    `packages/core/tests/test_no_module_can_reach_the_network.py` is the claim about the code: no
+    module in any package of this repository can open an outbound connection, with a planted module
+    proving the detector fires. That is the half a reviewer can check without trusting a fixture,
+    and it is why this scenario is falsifiable without having a sibling.
     """
     class Refused(Exception):
         pass
@@ -633,9 +649,11 @@ _FALSIFIES = {
     ),
 }
 
-#: The positives with no counterfactual, which the module docstring states as a number. Two of them
-#: are expected to stay here: `energy` has no negative to build, and `banking_the_json_record`
-#: asserts fields are present, where the negative is a schema question.
+#: The positives with no counterfactual, which the module docstring states as a number. Two stay
+#: here as scenarios: `energy`, whose claim is now held statically by
+#: `test_no_module_can_reach_the_network.py` rather than by a sibling scenario -- so it is falsifiable
+#: without being paired here -- and `banking_the_json_record`, where the negative is a schema
+#: question rather than a scenario and which has not had that treatment yet.
 _UNPAIRED = (
     "test_payments_a_declared_test_that_ran_before_the_last_edit_has_not_run",
     "test_banking_the_json_record_carries_the_four_things_the_page_promises",
