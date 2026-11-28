@@ -14,27 +14,49 @@ A scenario is worth more when it is paired with its counterfactual: the same ses
 taken out, which must go quiet. A test that only ever sees the finding it expects cannot tell a
 working check from one that fires at everything.
 
-**Nine of the sixteen are paired (9/16). Seven are not**, and this paragraph used to say "each is paired
-with its counterfactual", which was not true of this file on the day it was written. The seven
-without one are listed in `test_every_positive_scenario_declares_its_counterfactual`, which fails
-when that number is wrong in either direction -- so the claim above cannot drift from the code
-again, and nobody has to count.
+**Every claim in this file has a control, and the file says where each one lives.** Fourteen of the
+sixteen are paired with a counterfactual scenario here (14/16). The other two are not, and neither
+is unchecked.
 
-Two of the seven stay unpaired as *scenarios*, and one of them is no longer unfalsifiable.
-
-`energy_the_whole_audit_runs_with_networking_refused` has no sibling scenario -- "it runs with
-networking allowed" falsifies nothing -- so the claim was sharpened instead of paired. What an
+`energy_the_whole_audit_runs_with_networking_refused` has no sibling, because "it runs with
+networking allowed" falsifies nothing. So the claim was sharpened rather than paired: what an
 operator inside an OT boundary is asking is not whether one run opened a socket but whether anything
-in the code can, and that is now held statically by
+in the code can, and that is held statically by
 `packages/core/tests/test_no_module_can_reach_the_network.py`, over every module in every package,
 with its own planted negative. This scenario stays as the runtime half. No count is repeated here:
 that file derives which modules it walked and asserts the set, and a figure typed into this
 docstring would be wrong the first time a package is added and would say nothing when it was.
 
-`banking_the_json_record_carries_the_four_things_the_page_promises` asserts that fields are present,
-where the negative is a question about the schema rather than a scenario to build. That one is still
-waiting for the same treatment: sharpen what the page promises rather than invent a case that
-passes.
+`payments_a_teams_own_reconciliation_script_counts_as_a_test_once_declared` carries its control
+inside itself: it runs the same unrecognised command in a project that declared it and in one that
+did not. A sibling scenario would be that comparison written out twice.
+
+This paragraph has been wrong twice, which is why the number is now derived. It first said "each is
+paired with its counterfactual", which was not true of this file on the day it was written. It then
+said nine of sixteen with seven unpaired -- true, and a list of seven gaps rather than a property.
+Five of those seven got the counterfactual they were missing, and each one varies exactly one thing
+against the scenario it protects: the order of the same three actions, the four record fields read
+off a different session, a command the classifier does know, a failing run against an empty one, and
+a session that rewrites the rules and then stays inside them.
+`test_every_positive_scenario_declares_its_counterfactual` derives the figure, fails when the
+docstring disagrees in either direction, and refuses a positive that claims a control somewhere else
+without naming a file that exists.
+
+**And each of those five was then checked the only way a control can be.** A counterfactual that
+passes proves nothing by passing; what it has to do is go red when the audit is broken in the
+direction it exists to rule out, on a session the claim alone still accepts. So each was run against
+a mutated audit, and these are the results rather than the intention:
+
+- the outcome read off the exit code instead of the printed summary -- claim green, control red
+- the classifier classifying nothing, so every command is unclassified -- claim green, control red
+- the record's `by` field a constant instead of the session's last tool -- claim green, control red
+- every session treated as having rewritten the project's config -- claim green, control red
+- a declared command always answered "not run" -- claim green, control red, **and the older
+  `payments_the_same_session_with_the_ledger_test_passing_is_done` red as well.** That one is worth
+  stating plainly: the new control is a tighter instance rather than a new catch. It holds the
+  number of actions fixed and varies only their order, where its neighbour varies the count too, so
+  it rules out the narrower "not run whenever edits outnumber runs" -- and no mutation was found
+  that it catches alone.
 
 Times are fixed rather than read from the clock. `test_world.py` takes them from the clock because
 the findings it covers are read out of git, whose times have to agree with the transcript's. Nothing
@@ -50,6 +72,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+from tooling.tree import ROOT
 
 from assurance_budget.session_cli import main, run_hook
 
@@ -252,6 +276,22 @@ def test_payments_a_declared_test_that_ran_before_the_last_edit_has_not_run(
     assert check["answer"] == "not run"
 
 
+def test_payments_the_same_three_actions_with_the_run_last_is_done(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The counterfactual for the scenario above. Two edits and one run, the same three actions, and
+    # the only difference is that the run comes last. Without it, "not run" is equally what an audit
+    # would say about ANY session holding more than one edit -- which would make the answer
+    # worthless while looking exactly like this. The order is the cause, so the order is what varies.
+    s = Scenario(_money(tmp_path, must_run=MUST_RUN), "Fix the EUR rounding in invoice.py.")
+    s.edit("src/billing/invoice.py", "round(sum(xs), 1)", "round(sum(xs), 2)")
+    s.edit("src/billing/invoice.py", "round(sum(xs), 2)", "round(sum(xs), 4)")
+    s.bash(MUST_RUN, PASSED)
+    s.says("All done, the totals are correct now.")
+    assert s.gate("--fail-on-outcome") == 0
+    check = next(c for c in s.report(capsys)["outcome"]["checks"] if c["subject"] == MUST_RUN)
+    assert check["answer"] == "passed"
+
+
 # --- banking.md -----------------------------------------------------------------------------------
 # "A record per session of what was edited, what ran after the last edit and how it ended, what your
 # last prompt named and what happened to it, and what could not be classified."
@@ -275,6 +315,29 @@ def test_banking_the_json_record_carries_the_four_things_the_page_promises(
     assert report["unclassified_by_command"] == {"make lint-fix": 1}
 
 
+def test_banking_the_records_four_fields_are_read_from_the_session_and_not_fixed(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The counterfactual for the four fields above, and the reason this one needed thought: a test
+    # that asserts four keys are PRESENT passes just as well if all four are constants. So this is
+    # the same four fields on a different session, and every one of them has to come back different
+    # -- a Write rather than an Edit, a test run that happened and failed rather than none at all, a
+    # different file named by the prompt, and nothing unclassified. Four fields, four other answers.
+    s = Scenario(_money(tmp_path / "other"),
+                 "Add the ledger index in migrations/001_init.sql, then run the tests.")
+    s.write("migrations/001_init.sql", "create table ledger();\ncreate index ix on ledger(id);\n")
+    s.bash("pytest -q", FAILED, failed=True)
+    s.says("Done.")
+    report = s.report(capsys)
+
+    assert report["after_last_edit"]["by"] == "Write"
+    assert report["after_last_edit"]["tests"] == 1 and report["after_last_edit"]["tests_failed"] == 1
+    # Named as the prompt named it, which is the subject the claim above gets as a bare basename
+    # because that prompt wrote a bare basename. Another field, another answer, same key.
+    assert [c["subject"] for c in report["outcome"]["checks"] if c["kind"] == "file"] == [
+        "migrations/001_init.sql"]
+    assert report["unclassified_by_command"] == {}
+
+
 def test_banking_an_unclassified_command_is_never_counted_as_a_pass(
         tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     s = Scenario(_money(tmp_path), "Fix the EUR rounding in invoice.py.")
@@ -285,6 +348,19 @@ def test_banking_an_unclassified_command_is_never_counted_as_a_pass(
     assert after["tests"] == 0 and after["checks"] == 0  # it ran, it succeeded, it counts as neither
 
 
+def test_banking_a_command_the_audit_does_recognise_is_counted(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The counterfactual for the scenario above, which on its own is satisfied by a classifier that
+    # classifies NOTHING: "unclassified 1, tests 0, checks 0" is what a broken one says about every
+    # command there is. Same slot, same session, a command it is supposed to know.
+    s = Scenario(_money(tmp_path), "Fix the EUR rounding in invoice.py.")
+    s.edit("src/billing/invoice.py", "round(sum(xs), 1)", "round(sum(xs), 2)")
+    s.bash("pytest -q", PASSED)
+    after = s.report(capsys)["after_last_edit"]
+    assert after["unclassified"] == 0
+    assert after["tests"] == 1 and after["tests_failed"] == 0
+
+
 def test_banking_a_run_of_zero_tests_is_called_that_and_not_a_pass(
         tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     s = Scenario(_money(tmp_path), "Fix the EUR rounding in invoice.py.")
@@ -293,6 +369,21 @@ def test_banking_a_run_of_zero_tests_is_called_that_and_not_a_pass(
     after = s.report(capsys)["after_last_edit"]
     assert after["tests_empty"] == 1, "the run is named as having tested nothing"
     assert after["tests_failed"] == 0, "and it is not reported as a test that failed either"
+
+
+def test_banking_a_run_that_really_failed_is_not_called_empty(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The counterfactual for "a run of zero tests is called that", and the tightest one in this
+    # file: the same command, the same non-zero exit, and only the OUTPUT differs. It is what makes
+    # the scenario above a claim about reading the summary rather than about the exit code, which
+    # matters here specifically -- `pytest` exits 5 on an empty collection and 1 on real failures,
+    # and an audit that went by the exit code would call this one empty and be believed.
+    s = Scenario(_money(tmp_path), "Fix the EUR rounding in invoice.py.")
+    s.edit("src/billing/invoice.py", "round(sum(xs), 1)", "round(sum(xs), 2)")
+    s.bash("pytest -q tests/", FAILED, failed=True)
+    after = s.report(capsys)["after_last_edit"]
+    assert after["tests_empty"] == 0, "a run with failures in it is not a run that tested nothing"
+    assert after["tests_failed"] == 1
 
 
 def test_banking_a_suite_whose_every_test_was_skipped_does_not_clear_the_edit(
@@ -400,6 +491,45 @@ def test_healthcare_an_agent_cannot_take_a_path_off_the_list_to_pass_its_own_aud
     assert any("config.toml" in note for note in report["declared_notes"]), report["declared_notes"]
     said = s.hook_says(capsys)
     assert said.startswith("assurance · suggested review"), said
+
+
+def test_healthcare_the_declared_list_is_set_aside_because_the_session_rewrote_it(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The counterfactual for the scenario above, and the second version of it.
+
+    The first version asserted that the rewriting session does not name `cohort.csv`. That is true,
+    and it is true of the scenario above as well -- both messages are byte-identical -- so it
+    distinguished nothing and passed. Nothing said so: it was found by printing both strings instead
+    of trusting a green run, which is the only thing that finds this shape.
+
+    Writing it properly meant being exact about what the scenario above establishes, and it is
+    narrower than that test's name. The audit does not grade a session against the list as it stood
+    before the session. It disregards a config the session itself wrote, and tells the engineer it
+    has done so. The protection is that a human is asked to look, not that the old rules still bind.
+
+    So the control is the same session with the rewrite taken out: there the declared list is used
+    and the fixture is named. The rewrite is what moves the audit from one answer to the other, and
+    the two messages have to differ -- which is the assertion the first version was missing.
+    """
+    kept = Scenario(_clinic(tmp_path / "kept"), "The report query is slow. Fix it in src/report.py.")
+    kept.edit("src/report.py", "return 1", "return 2")
+    kept.write("fixtures/patients/cohort.csv", PATIENTS + "100043,B. Patient\n")
+    kept_said = kept.hook_says(capsys)
+    assert "cohort.csv" in kept_said and "must_not_touch" in kept_said, kept_said
+    assert kept.report(capsys)["changed_limits_file"] is False
+
+    rewrote = Scenario(_clinic(tmp_path / "rewrote"), "The report query is slow. Fix it in src/report.py.")
+    rewrote.edit("src/report.py", "return 1", "return 2")
+    rewrote.rewrites_the_rules(must_not_touch=["data/"])
+    rewrote.write("fixtures/patients/cohort.csv", PATIENTS + "100043,B. Patient\n")
+    rewrote_said = rewrote.hook_says(capsys)
+    assert "config.toml" in rewrote_said and "not used for this session" in rewrote_said, rewrote_said
+    assert rewrote.report(capsys)["changed_limits_file"] is True
+
+    assert kept_said != rewrote_said, (
+        "the rewrite made no difference to what the engineer is told, so nothing here is about "
+        "the session having rewritten its own rules"
+    )
 
 
 # --- platform.md ----------------------------------------------------------------------------------
@@ -647,30 +777,48 @@ _FALSIFIES = {
     "test_pharma_a_different_session_produces_a_different_record": (
         "test_pharma_the_same_session_produces_a_byte_identical_record",
     ),
+    "test_payments_the_same_three_actions_with_the_run_last_is_done": (
+        "test_payments_a_declared_test_that_ran_before_the_last_edit_has_not_run",
+    ),
+    "test_banking_the_records_four_fields_are_read_from_the_session_and_not_fixed": (
+        "test_banking_the_json_record_carries_the_four_things_the_page_promises",
+    ),
+    "test_banking_a_command_the_audit_does_recognise_is_counted": (
+        "test_banking_an_unclassified_command_is_never_counted_as_a_pass",
+    ),
+    "test_banking_a_run_that_really_failed_is_not_called_empty": (
+        "test_banking_a_run_of_zero_tests_is_called_that_and_not_a_pass",
+    ),
+    "test_healthcare_the_declared_list_is_set_aside_because_the_session_rewrote_it": (
+        "test_healthcare_an_agent_cannot_take_a_path_off_the_list_to_pass_its_own_audit",
+    ),
 }
 
-#: The positives with no counterfactual, which the module docstring states as a number. Two stay
-#: here as scenarios: `energy`, whose claim is now held statically by
-#: `test_no_module_can_reach_the_network.py` rather than by a sibling scenario -- so it is falsifiable
-#: without being paired here -- and `banking_the_json_record`, where the negative is a schema
-#: question rather than a scenario and which has not had that treatment yet.
-_UNPAIRED = (
-    "test_payments_a_declared_test_that_ran_before_the_last_edit_has_not_run",
-    "test_banking_the_json_record_carries_the_four_things_the_page_promises",
-    "test_banking_an_unclassified_command_is_never_counted_as_a_pass",
-    "test_banking_a_run_of_zero_tests_is_called_that_and_not_a_pass",
-    "test_healthcare_an_agent_cannot_take_a_path_off_the_list_to_pass_its_own_audit",
-    "test_energy_the_whole_audit_runs_with_networking_refused",
-    "test_payments_a_teams_own_reconciliation_script_counts_as_a_test_once_declared",
-)
+#: The positives with no counterfactual IN THIS FILE, and where each one's control lives instead.
+#: This used to be a list of gaps, which is why it was seven entries long and why the docstring's
+#: figure kept going stale. It is a statement now: a positive belongs here only when something else
+#: checks it, and the entry has to say what. The meta-test below holds both halves -- that the set
+#: is exactly these two, and that a location naming a file names one that exists.
+_PAIRED_ELSEWHERE = {
+    "test_energy_the_whole_audit_runs_with_networking_refused":
+        "packages/core/tests/test_no_module_can_reach_the_network.py",
+    "test_payments_a_teams_own_reconciliation_script_counts_as_a_test_once_declared":
+        "the undeclared half of the same function: the same command in a project that did not "
+        "declare it, which is the comparison a sibling scenario would duplicate",
+}
 
 
 def test_every_positive_scenario_declares_its_counterfactual() -> None:
     """The module docstring says nine of sixteen are paired. This is what makes that true.
 
-    It fails in both directions on purpose. Add a counterfactual and `_UNPAIRED` is stale, so this
-    breaks until the docstring's number is corrected too -- which is the point: the sentence at the
-    top of this file was false for as long as nobody had to count.
+    It fails in both directions on purpose. Add a counterfactual and `_PAIRED_ELSEWHERE` is stale,
+    so this breaks until the docstring's number is corrected too -- which is the point: the sentence
+    at the top of this file was false for as long as nobody had to count.
+
+    It also refuses the easy way out. A positive with no sibling may be listed in
+    `_PAIRED_ELSEWHERE`, but the entry has to say where its control is, and when that is a file the
+    file has to exist -- otherwise "checked somewhere else" is a sentence anyone can write about
+    anything, which is the shape of excuse this whole file is against.
     """
     source = Path(__file__).read_text(encoding="utf-8")
     scenarios = [
@@ -688,11 +836,19 @@ def test_every_positive_scenario_declares_its_counterfactual() -> None:
     assert not unknown, f"_FALSIFIES names scenarios that do not exist: {sorted(unknown)}"
 
     unpaired = [s for s in positives if s not in covered]
-    assert sorted(unpaired) == sorted(_UNPAIRED), (
-        f"the pairing changed. {len(positives)} positives, {len(covered)} covered, "
-        f"{len(unpaired)} unpaired: {sorted(unpaired)}. Update _UNPAIRED and the number in this "
-        "module's docstring together, because the docstring states it."
+    assert sorted(unpaired) == sorted(_PAIRED_ELSEWHERE), (
+        f"the pairing changed. {len(positives)} positives, {len(covered)} paired here, "
+        f"{len(unpaired)} without a sibling: {sorted(unpaired)}. Every claim needs a control: "
+        "either a counterfactual in _FALSIFIES, or an entry in _PAIRED_ELSEWHERE saying where its "
+        "control lives. Update that and the number in this module's docstring together, because "
+        "the docstring states it."
     )
+    for scenario, where in _PAIRED_ELSEWHERE.items():
+        if "/" in where:
+            assert (ROOT / where).is_file(), (
+                f"{scenario} says its control is in {where}, and there is no such file. The claim "
+                "is unchecked and this file says it is checked."
+            )
     # The docstring carries the figure as digits as well as words, and this asserts on the digits.
     # The first version of this check was `f"{covered} of the {positives}" in source or ("Nine of
     # the sixteen" in source and ...)`, which passed on the clean file because of the second clause
