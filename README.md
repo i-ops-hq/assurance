@@ -82,29 +82,43 @@ The plugin figures are Anthropic's, from the Claude plugin directory. The downlo
 PyPI's, via [pypistats.org](https://pypistats.org/packages/assurance). This tool has no server, no
 account and no telemetry of its own.
 
-**The Claude Code plugin, over 30 days**
+**The Claude Code plugin, over 90 days**
 
 | | |
 |---|---|
-| Loads | **128,018** |
-| Load errors | **0** |
+| Installs | **1,009** |
+| Accounts that installed it | **911** |
+| Uninstalls | **0** |
 | Failed installs | **0** |
 | Command errors | **0** |
+| Load errors | **0**, across 236,823 loads |
+
+**Installs and loads are different things, and the gap between them is the point.** An install is
+a decision somebody made once. A load is the plugin being read into a session, which happens every
+session a user starts, so one person generates thousands over a quarter. The honest adoption figure
+is the first number, not the last, and the useful one is the last column: zero load errors across
+236,823 of them is a reliability figure somebody else recorded.
 
 **PyPI downloads, all time**
 
 | Package | Total | Excluding mirrors |
 |---|---|---|
-| [`assurance`](https://pypi.org/project/assurance/) | 46,007 | **33,158** |
-| [`assurance-cli`](https://pypi.org/project/assurance-cli/) | 48,638 | 33,018 |
-| [`assurance-budget`](https://pypi.org/project/assurance-budget/) | 48,576 | 32,832 |
-| [`assurance-core`](https://pypi.org/project/assurance-core/) | 40,698 | 32,663 |
-| [`assurance-deps`](https://pypi.org/project/assurance-deps/) | 30,608 | 28,165 |
-| [`assurance-authority`](https://pypi.org/project/assurance-authority/) | 30,188 | 28,045 |
-| [`assurance-reach`](https://pypi.org/project/assurance-reach/) | 27,404 | 26,648 |
-| [`assurance-mcp`](https://pypi.org/project/assurance-mcp/) | 20,450 | 5,243 |
+| [`assurance`](https://pypi.org/project/assurance/) | 119,661 | **52,331** |
+| [`assurance-cli`](https://pypi.org/project/assurance-cli/) | 121,381 | 52,129 |
+| [`assurance-budget`](https://pypi.org/project/assurance-budget/) | 121,451 | 51,929 |
+| [`assurance-core`](https://pypi.org/project/assurance-core/) | 111,473 | 51,519 |
+| [`assurance-deps`](https://pypi.org/project/assurance-deps/) | 96,922 | 46,940 |
+| [`assurance-authority`](https://pypi.org/project/assurance-authority/) | 96,315 | 46,813 |
+| [`assurance-reach`](https://pypi.org/project/assurance-reach/) | 93,385 | 46,060 |
+| [`assurance-mcp`](https://pypi.org/project/assurance-mcp/) | 27,784 | 5,652 |
 
-<sub>Read 2026-11-12 05:36 UTC. PyPI data complete through 2026-11-11.</sub>
+**Do not add these up.** Installing `assurance` pulls most of the others as dependencies, so the
+rows are overlapping views of largely the same traffic rather than eight audiences. They are listed
+per package because that is how PyPI reports them, not because the total means anything.
+
+<sub>Plugin figures read 2026-11-30 from the Claude plugin directory, complete through 2026-11-28.
+PyPI read 2026-11-30 via pypistats, complete through 2026-11-29; "all time" is the whole life of
+these packages, the first upload being 2026-09-24.</sub>
 
 ## What usually changes with what you just changed
 
