@@ -65,13 +65,31 @@ def _is_a_test(path: Path) -> bool:
     return path.name.startswith("test_") or path.name == "conftest.py"
 
 
+#: Directories whose contents are not this tree's source: build output, test trees, and any
+#: virtualenv that happens to sit inside a package.
+#:
+#: Matched against `path.parts` rather than against `str(path)`. The first version of this asked
+#: `"/build/" in str(path)`, which is **always false on Windows**, where the separator is `\`. All
+#: four Windows jobs on #166 went red on one visible assertion, and that was the least of it: the
+#: three exclusions here were inert on that platform, so the walk took in build artifacts and any
+#: vendored `.venv` — which is `the-bound-does-not-name-the-subject` exactly, a loosened walk
+#: auditing stale copies of our own code instead of the tree.
+#:
+#: `parts` has no separator in it to get wrong, and it cannot be fooled by a directory called
+#: `xbuild` the way a substring search can.
+_NOT_SOURCE = frozenset({"build", "tests", ".venv"})
+
+
+def _outside_the_source(path: Path) -> bool:
+    return bool(_NOT_SOURCE & set(path.parts))
+
+
 def _modules() -> list[Path]:
     """Every non-test module in every package of this tree, found rather than listed."""
     found: list[Path] = []
     for directory in package_dirs().values():
         for path in sorted(directory.rglob("assurance_*/**/*.py")):
-            text = str(path)
-            if "/build/" in text or "/tests/" in text or "/.venv/" in text or _is_a_test(path):
+            if _outside_the_source(path) or _is_a_test(path):
                 continue
             found.append(path)
     return found
@@ -82,8 +100,7 @@ def _shipped_tests() -> list[Path]:
     found: list[Path] = []
     for directory in package_dirs().values():
         for path in sorted(directory.rglob("assurance_*/**/*.py")):
-            text = str(path)
-            if "/build/" in text or "/tests/" in text or "/.venv/" in text:
+            if _outside_the_source(path):
                 continue
             if _is_a_test(path):
                 found.append(path)
@@ -181,7 +198,10 @@ def test_the_one_module_that_holds_a_socket_still_only_binds_one() -> None:
     Inbound is the opposite of the promise, so the exception is narrow and checked rather than
     written into a permitted list and forgotten.
     """
-    serving = [p for p in _modules() if str(p).endswith(BINDS_A_SOCKET)]
+    # `as_posix()` rather than `str()`: the constant above is written with a forward slash, and on
+    # Windows `str(path)` uses `\`, so this matched nothing and the assertion below reported the
+    # one permitted module as missing. That was the visible half of #166's Windows failure.
+    serving = [p for p in _modules() if p.as_posix().endswith(BINDS_A_SOCKET)]
     assert len(serving) == 1, f"{BINDS_A_SOCKET} is not where it was: found {serving}"
     text = serving[0].read_text(encoding="utf-8")
     assert "import socket" in text, f"{BINDS_A_SOCKET} no longer holds a socket, so this test is stale"
