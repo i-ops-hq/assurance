@@ -86,4 +86,8 @@ This package contains no code of its own. It installs
 [`assurance-authority`](https://pypi.org/project/assurance-authority/), each of which also installs on
 its own. The MCP server is separate: `pip install assurance-mcp`.
 
+**Part of something larger.** On its own this is a tool that checks what an agent did. It is also
+one layer of [Vinci](https://i-ops.dev), the I-Ops runtime these checks were taken out of, and it is
+published separately so the claim it makes can be checked without installing the rest.
+
 Source, issues and documentation: https://github.com/i-ops-hq/assurance · Apache-2.0.

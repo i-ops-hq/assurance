@@ -60,4 +60,8 @@ With `--fail-on-gap` that same line exits `1`.
 - **A folder it cannot parse exits 1**, not 0 — silence is not a pass.
 - Skipped tool directories (`.git`, `node_modules`, …) are named, not folded into “files not opened” as if they were content.
 
+**Part of something larger.** On its own this is a tool that checks what an agent did. It is also
+one layer of [Vinci](https://i-ops.dev), the I-Ops runtime these checks were taken out of, and it is
+published separately so the claim it makes can be checked without installing the rest.
+
 See the [root README](https://github.com/i-ops-hq/assurance#readme) and [CHANGELOG.md](CHANGELOG.md).

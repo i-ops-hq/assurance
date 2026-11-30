@@ -83,4 +83,8 @@ The MCP server itself is not a CI gate. Use `assurance check` / `assurance diff`
 - **No writes, no network.** A model cannot widen `--root`.
 - Folder tools refuse until `--root` (or `ASSURANCE_MCP_ROOTS`) is set.
 
+**Part of something larger.** On its own this is a tool that checks what an agent did. It is also
+one layer of [Vinci](https://i-ops.dev), the I-Ops runtime these checks were taken out of, and it is
+published separately so the claim it makes can be checked without installing the rest.
+
 See the [root README](https://github.com/i-ops-hq/assurance#readme) and [CHANGELOG.md](CHANGELOG.md).
