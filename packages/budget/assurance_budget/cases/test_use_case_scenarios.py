@@ -73,9 +73,16 @@ from typing import Any
 
 import pytest
 
-from tooling.tree import ROOT
-
 from assurance_budget.session_cli import main, run_hook
+
+#: The repository root when these cases run from a checkout, and `None` when they run from an
+#: installed wheel, where there is no repository to look at. Marked by two things rather than one,
+#: because `packages` alone is a directory name that could appear anywhere a wheel is unpacked.
+_REPO = next(
+    (p for p in Path(__file__).resolve().parents
+     if (p / "pytest.ini").is_file() and (p / "packages").is_dir()),
+    None,
+)
 
 #: What a runner prints. `EMPTY` earns its place: a page says a run of zero tests is called that and
 #: not a pass, so a scenario needs a command that succeeded and tested nothing.
@@ -843,12 +850,19 @@ def test_every_positive_scenario_declares_its_counterfactual() -> None:
         "control lives. Update that and the number in this module's docstring together, because "
         "the docstring states it."
     )
+    checked = 0
     for scenario, where in _PAIRED_ELSEWHERE.items():
-        if "/" in where:
-            assert (ROOT / where).is_file(), (
-                f"{scenario} says its control is in {where}, and there is no such file. The claim "
-                "is unchecked and this file says it is checked."
-            )
+        if "/" not in where or _REPO is None:
+            continue  # a wheel carries the cases and not the repository they name
+        assert (_REPO / where).is_file(), (
+            f"{scenario} says its control is in {where}, and there is no such file. The claim "
+            "is unchecked and this file says it is checked."
+        )
+        checked += 1
+    assert _REPO is None or checked == 1, (
+        f"in a checkout this has to check the one stated location and it checked {checked}. A loop "
+        "that silently ran zero times is the whole failure mode here."
+    )
     # The docstring carries the figure as digits as well as words, and this asserts on the digits.
     # The first version of this check was `f"{covered} of the {positives}" in source or ("Nine of
     # the sixteen" in source and ...)`, which passed on the clean file because of the second clause

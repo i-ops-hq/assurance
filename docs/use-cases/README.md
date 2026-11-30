@@ -39,14 +39,39 @@ A use-case page is marketing until something runs it. So each claim here has a s
 that builds the situation the page describes -- files in a project, and a transcript in the shape
 Claude Code writes -- runs the real command, and asserts what comes back:
 
-- [`packages/budget/tests/test_use_case_scenarios.py`](../../packages/budget/tests/test_use_case_scenarios.py)
+**9 pages, 37 cases.** They ship inside the packages they test, so running them needs no clone and
+no development setup:
+
+```bash
+uvx --with assurance --from 'pytest>=8,<9.2' pytest --pyargs assurance_budget.cases assurance_cli.cases
+```
+
+It reports **38 tests**, not 37: the extra one is the check that holds the pairing figure below to
+what the files actually contain, and it runs alongside the cases because it is one of them in every
+way except subject.
+
+- [`assurance_budget/cases/test_use_case_scenarios.py`](../../packages/budget/assurance_budget/cases/test_use_case_scenarios.py)
   -- the session pages: payments, banking, healthcare, platform, agent-builders, pharma, energy.
-- [`packages/cli/tests/test_use_case_scenarios.py`](../../packages/cli/tests/test_use_case_scenarios.py)
+- [`assurance_cli/cases/test_use_case_scenarios.py`](../../packages/cli/assurance_cli/cases/test_use_case_scenarios.py)
   -- the retrieval and traceability pages: legal, safety-critical.
 
-Each one is paired with its counterfactual: the same situation with the cause taken out, which has
-to come back quiet. A check that fires at everything would satisfy the first half on its own, and a
-test that only ever sees the finding it expects cannot tell the two apart.
+A case is worth more when it is paired with a control: the same situation with the cause taken out,
+which has to come back quiet. A check that fires at everything satisfies the first half on its own,
+and a test that only ever sees the finding it expects cannot tell the two apart. Every claim on the
+session pages has one -- **14 of the 16** paired with a control in the same file, and the remaining
+two naming where theirs lives instead, which a test refuses to accept unless the file it names
+exists.
+
+Those controls were then checked the way a control has to be: each was run against a deliberately
+broken audit, and had to go red on a session the claim alone still accepted. Four of the five
+written on 2026-11-27 caught a break that the claim passed; the fifth is a tighter version of a
+check that already existed, and the file says so rather than counting it twice.
+
+**None of the numbers above is typed.** They are derived from the case files by
+[`test_the_published_proof_is_derived.py`](../../packages/core/tests/test_the_published_proof_is_derived.py),
+which fails when this page disagrees with them. That test exists because this paragraph was wrong:
+it used to say each case was paired with its counterfactual, and seven of the sixteen session
+claims had no control at all.
 
 It is worth saying what that found. Writing these turned up a real defect in the claim *"a run of
 zero tests is called that, not a pass"*: under `pytest -q` -- the form these very pages prescribe --

@@ -49,15 +49,44 @@ PERMITTED = frozenset({"urllib", "urllib.parse", "socket", "socketserver", "http
 BINDS_A_SOCKET = "assurance_budget/serve.py"
 
 
+def _is_a_test(path: Path) -> bool:
+    """A test module, wherever it lives.
+
+    This used to be a directory check for `/tests/`, which was the same thing while every test sat
+    under `packages/<p>/tests`. On 2026-11-27 the use-case cases moved INSIDE two packages so they
+    would travel in the wheel, and this gate failed on exactly one line of them:
+    `create_connection(...)` in the energy scenario -- the monkeypatch that proves the audit's
+    socket block actually bites. A test that proves the network is refused has to name the call it
+    refuses, and it is not the audit path.
+
+    So the exclusion is by what a module is rather than where it sits, which is what the first line
+    of this file has claimed all along.
+    """
+    return path.name.startswith("test_") or path.name == "conftest.py"
+
+
 def _modules() -> list[Path]:
     """Every non-test module in every package of this tree, found rather than listed."""
     found: list[Path] = []
     for directory in package_dirs().values():
         for path in sorted(directory.rglob("assurance_*/**/*.py")):
             text = str(path)
-            if "/build/" in text or "/tests/" in text or "/.venv/" in text:
+            if "/build/" in text or "/tests/" in text or "/.venv/" in text or _is_a_test(path):
                 continue
             found.append(path)
+    return found
+
+
+def _shipped_tests() -> list[Path]:
+    """Test modules that live inside a package and therefore travel in its wheel."""
+    found: list[Path] = []
+    for directory in package_dirs().values():
+        for path in sorted(directory.rglob("assurance_*/**/*.py")):
+            text = str(path)
+            if "/build/" in text or "/tests/" in text or "/.venv/" in text:
+                continue
+            if _is_a_test(path):
+                found.append(path)
     return found
 
 
@@ -106,6 +135,28 @@ def test_this_gate_walks_every_package_and_not_a_subset() -> None:
     }
     assert walked == expected, f"walked {sorted(walked)}, expected {sorted(expected)}"
     assert len(_modules()) >= 90, f"only {len(_modules())} modules found, which cannot be right"
+
+
+def test_the_only_modules_this_skips_are_the_cases_that_ship_in_a_wheel() -> None:
+    """The exclusion above has to stay small and stay visible, so it is named here.
+
+    An exclusion nobody looks at is how a gate quietly stops covering its subject. This asserts
+    both directions: something IS excluded (or the rule is dead code pretending to be a safeguard)
+    and what is excluded is only the shipped cases and their conftest.
+    """
+    skipped = _shipped_tests()
+    assert skipped, (
+        "nothing is excluded any more, so either the shipped cases moved out of the packages or "
+        "the rule stopped matching -- either way this gate's exclusion is not what it says"
+    )
+    outside_cases = [p for p in skipped if p.parent.name != "cases"]
+    assert not outside_cases, (
+        "a test module now ships inside a package outside a `cases` directory, and this gate skips "
+        f"it: {[str(p) for p in outside_cases]}"
+    )
+    assert {p.parent.parent.name for p in skipped} == {"assurance_budget", "assurance_cli"}, (
+        f"the set of packages shipping cases changed: {sorted(p.parent.parent.name for p in skipped)}"
+    )
 
 
 def test_no_module_can_open_an_outbound_connection() -> None:
