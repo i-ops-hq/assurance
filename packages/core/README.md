@@ -67,4 +67,8 @@ This is a library. Sibling CLIs use:
 - **Staleness needs a prior artifact record** this library does not store.
 - Not a runtime or agent framework.
 
+**Part of something larger.** On its own this is a tool that checks what an agent did. It is also
+one layer of [Vinci](https://i-ops.dev), the I-Ops runtime these checks were taken out of, and it is
+published separately so the claim it makes can be checked without installing the rest.
+
 See the [root README](https://github.com/i-ops-hq/assurance#readme) and [CHANGELOG.md](CHANGELOG.md).
