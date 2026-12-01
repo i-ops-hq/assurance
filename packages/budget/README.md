@@ -49,10 +49,10 @@ and it never fails the session).
 `assurance hook install` adds it after showing you the change; `assurance hook remove` takes it out:
 
 ```json
-{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "uvx --offline assurance@0.1.41 audit --hook --nudge" } ] } ] } }
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "uvx --offline assurance@0.1.42 audit --hook --nudge" } ] } ] } }
 ```
 
-By hand, run `uvx assurance@0.1.41 --version` once first: `--offline` runs the copy uv already has, so
+By hand, run `uvx assurance@0.1.42 --version` once first: `--offline` runs the copy uv already has, so
 the hook never waits on PyPI.
 
 **Run-log budget** (JSONL with a per-run id):
@@ -208,5 +208,9 @@ carried and never used helped or got in the way is not something a count can say
 - **No dollar figure.** Frontier calls are the cost proxy.
 - **Stall detection needs three identical rounds** with flat progress.
 - A chat transcript with no run id is refused (exit 2), not treated as one run.
+
+**Part of something larger.** On its own this is a tool that checks what an agent did. It is also
+one layer of [Vinci](https://i-ops.dev), the I-Ops runtime these checks were taken out of, and it is
+published separately so the claim it makes can be checked without installing the rest.
 
 See the [root README](https://github.com/i-ops-hq/assurance#readme) and [CHANGELOG.md](CHANGELOG.md).

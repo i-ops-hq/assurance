@@ -53,10 +53,10 @@ claude plugin install assurance@i-ops-hq
 Or add it to `~/.claude/settings.json` yourself:
 
 ```json
-{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "uvx --offline assurance@0.1.41 audit --hook --nudge" } ] } ] } }
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "uvx --offline assurance@0.1.42 audit --hook --nudge" } ] } ] } }
 ```
 
-Run `uvx assurance@0.1.41 --version` once first: `--offline` runs the copy uv already has, so the hook
+Run `uvx assurance@0.1.42 --version` once first: `--offline` runs the copy uv already has, so the hook
 never waits on PyPI.
 
 ## Every command
@@ -85,5 +85,9 @@ This package contains no code of its own. It installs
 [`assurance-budget`](https://pypi.org/project/assurance-budget/) and
 [`assurance-authority`](https://pypi.org/project/assurance-authority/), each of which also installs on
 its own. The MCP server is separate: `pip install assurance-mcp`.
+
+**Part of something larger.** On its own this is a tool that checks what an agent did. It is also
+one layer of [Vinci](https://i-ops.dev), the I-Ops runtime these checks were taken out of, and it is
+published separately so the claim it makes can be checked without installing the rest.
 
 Source, issues and documentation: https://github.com/i-ops-hq/assurance · Apache-2.0.

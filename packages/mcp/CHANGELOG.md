@@ -1,3 +1,9 @@
+# 0.5.12
+
+- **Raises the `assurance-cli` floor to 0.6.12**, the version this tree tests against. No change
+  to the tools themselves; the floor and this version move together so an install cannot resolve a
+  CLI older than the one the tests ran with.
+
 # 0.5.11
 
 - **The command no longer dies on a console that cannot encode an em dash.** `cmd.exe` on a US
