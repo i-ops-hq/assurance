@@ -9,7 +9,7 @@
 [![tests](https://github.com/i-ops-hq/assurance/actions/workflows/tests.yml/badge.svg)](https://github.com/i-ops-hq/assurance/actions/workflows/tests.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-2563eb)](LICENSE)
 
-[Try it](#try-it) · [What it found](#what-it-found) · [Where this comes from](#where-this-comes-from) · [Commands](#commands) · [After every turn](#after-every-turn) · [Your work](#your-work) · [Tell us where it's wrong](#tell-us-where-its-wrong)
+[Try it](#try-it) · [A day's work](#a-days-work) · [What it found](#what-it-found) · [Commands](#commands) · [After every turn](#after-every-turn) · [Where this comes from](#where-this-comes-from) · [Your work](#your-work) · [Tell us where it's wrong](#tell-us-where-its-wrong)
 
 </div>
 
@@ -22,15 +22,42 @@ No model decides any of it. Every answer is arithmetic over files and transcript
 
 ## Try it
 
-Run this in any project where you've used **Claude Code** or **Codex**:
+Every block below is one copy button. Step into a project you have used **Claude Code** or
+**Codex** in:
 
 ```bash
-uvx assurance audit                        # runs it without installing anything
-pip install assurance && assurance audit   # or install it
+cd your-project
 ```
 
-It reads the newest session either agent left for this folder. Nothing to configure, no flag saying
-which one you used. Used neither yet? `uvx assurance audit --demo` runs it on a bundled sample.
+**1 · The menu.** Pick a check from a list, and see what it will run before it runs:
+
+```bash
+uvx assurance
+```
+
+**2 · The audit.** Straight to the question — what did the agent session in this folder do, and
+what did it skip?
+
+```bash
+uvx assurance audit
+```
+
+**3 · After every turn.** The same audit, as a Claude Code Stop hook. It prints the change to
+`~/.claude/settings.json` and asks before writing it:
+
+```bash
+uvx assurance@latest hook install
+```
+
+**As MCP tools** instead, read-only and limited to the folders you grant:
+
+```bash
+claude mcp add assurance -- uvx --from assurance-mcp assurance-mcp --root .
+```
+
+The audit reads the newest session either agent left for this folder. Nothing to configure, no flag
+saying which one you used. Used neither yet? `uvx assurance audit --demo` runs it on a bundled
+sample. `pip install assurance` gives you the same `assurance` command without `uvx`.
 
 <details>
 <summary>No <code>uvx</code>? It comes with <a href="https://github.com/astral-sh/uv">uv</a> — one line.</summary>
@@ -43,10 +70,33 @@ which one you used. Used neither yet? `uvx assurance audit --demo` runs it on a 
 | Windows (WinGet) | `winget install --id=astral-sh.uv -e` |
 | anywhere with Python | `pipx install uv` |
 
-Open a new terminal afterwards so `uvx` is on your `PATH`. Or use `pip install assurance`, which
-gives you the same `assurance` command.
+Open a new terminal afterwards so `uvx` is on your `PATH`.
 
 </details>
+
+### A day's work
+
+```bash
+uvx assurance audit       # the agent just said it's done — what did it not check?
+uvx assurance coupling    # before you commit — what usually moves with this, and hasn't
+uvx assurance deps        # before you install what it suggested — what will that run?
+uvx assurance notices     # the hook said something yesterday — did the next turn act on it?
+```
+
+### Where it sits
+
+```mermaid
+flowchart LR
+    s0(["Prompt"])
+    s1["AI agent<br/>edits code"]
+    s2["Agent runs<br/>the tests"]
+    A["🛡️ Assurance<br/>checks what<br/>really happened"]
+    s4(["Commit, push,<br/>deploy"])
+    s0 --> s1 --> s2 --> A --> s4
+    style A stroke:#dc2626,stroke-width:3px
+```
+
+The red box is Assurance. Everything else is your workflow as it is today.
 
 ## What it found
 
@@ -212,19 +262,6 @@ Each page is short: what goes wrong, where it sits, the lines that set it up.
 | [**Legal, insurance and documents**](docs/use-cases/legal.md) | Whether a research agent read every document the question needs; missing periods in a folder of reports |
 | [**Platform, DevOps and SRE**](docs/use-cases/platform.md) | Pushes, deploys and migrations over untested code; what a change reaches; limits a session cannot raise |
 | [**Teams building their own agents**](docs/use-cases/agent-builders.md) | Your agent's "done" and its gate's "allow", held against what then happened, from a run record or OTel traces |
-
-```mermaid
-flowchart LR
-    s0(["Prompt"])
-    s1["AI agent<br/>edits code"]
-    s2["Agent runs<br/>the tests"]
-    A["🛡️ Assurance<br/>checks what<br/>really happened"]
-    s4(["Commit, push,<br/>deploy"])
-    s0 --> s1 --> s2 --> A --> s4
-    style A stroke:#dc2626,stroke-width:3px
-```
-
-The red box is Assurance. Everything else is your workflow as it is today.
 
 ## What it won't do
 
