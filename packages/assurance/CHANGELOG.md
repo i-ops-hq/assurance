@@ -1,3 +1,10 @@
+# 0.1.42
+
+- **Pins the batch above:** budget 0.2.33, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.
+- Three merged changes travel together rather than as three releases: the first-run wordmark and
+  wizard, the front door being held to the same gates as the packages behind it, and the README's
+  figures. Nobody was hitting a defect, so they were batched.
+
 # 0.1.41
 
 - **Pins the batch above:** budget 0.2.32, cli 0.6.11, deps 0.2.5, authority 0.1.5, reach 0.1.2.

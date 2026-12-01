@@ -1,3 +1,13 @@
+# 0.2.33
+
+- **The first run introduces the tool instead of printing a usage string.** `assurance` with no
+  arguments now opens with a wordmark, who made it and what it is for, then a two-step wizard: an
+  arrow-key menu of what it can tell you, and the offer to install the Stop hook. The safe option
+  is both second and preselected, so holding Enter installs nothing.
+- The wordmark is drawn only when every character it uses encodes against the output stream, so a
+  console that cannot represent the block characters gets the plain introduction rather than
+  mojibake or a crash.
+
 # 0.2.32
 
 - **The command no longer dies on a console that cannot encode an em dash.** `cmd.exe` on a US
