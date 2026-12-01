@@ -20,6 +20,11 @@ tells you, in plain sentences, what was done, what was skipped, and what it **co
 
 No model decides any of it. Every answer is arithmetic over files and transcripts on your machine.
 
+**And it is one layer of a larger system.** I-Ops is building **Vinci**, a runtime whose goal is AI
+work that is controlled and predictable rather than merely fast. Assurance is its verification
+layer, published on its own because every claim on this page can be checked without the rest of it.
+[Where this comes from](#where-this-comes-from).
+
 ## Try it
 
 Every block below is one copy button. Step into a project you have used **Claude Code** or
@@ -137,8 +142,9 @@ Read on its own, this looks like an agent-monitoring tool, and on its own that i
 installs in a minute and answers one question without anything else from us.
 
 It is also one layer of **Vinci**, the I-Ops runtime these checks were taken out of, and which is
-the product this company is building. Vinci works out what a task needs, acquires what is missing
-under your company's own permissions, holds consequential actions for approval before they happen,
+the product this company is building. **Vinci exists so that AI work can be controlled and
+predictable**: it works out what a task needs, acquires what is missing under your company's own
+permissions, holds consequential actions for approval before they happen,
 and then checks the result against conditions written down **before** the run by code that is not
 the worker. The tools in this repository are the parts of that last step whose claims can be checked
 without the rest of it — and they feed it rather than sit beside it.
