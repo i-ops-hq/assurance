@@ -98,4 +98,8 @@ assert payload["claims"] == {
 - **Unknown file shapes are refused**, not line-parsed into fake package counts.
 - npm `prepare` on a registry tarball is not counted as install-time code (npm does not run it there).
 
+**Part of something larger.** On its own this is a tool that checks what an agent did. It is also
+one layer of [Vinci](https://i-ops.dev), the I-Ops runtime these checks were taken out of, and it is
+published separately so the claim it makes can be checked without installing the rest.
+
 See the [root README](https://github.com/i-ops-hq/assurance#readme) and [CHANGELOG.md](CHANGELOG.md).

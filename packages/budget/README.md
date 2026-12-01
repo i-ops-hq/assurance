@@ -23,7 +23,8 @@ Claude Code session demo-8f2 — 13 min in /home/you/my-app
 10 tool calls, 3 failed — Bash 6, Edit 2, Grep 1, Read 1
 
   Looped: 3 rounds of Bash `pytest -q tests/test_invoice.py` failing the same way, with nothing new read
-  After the last edit (14:09): no test or check it recognises; 2 unclassified commands ran after it (make lint-fix, python script)
+  Working tree (14:09): 2 edits since, unconfirmed
+  After the last edit (14:09): whether a test or check ran is unconfirmed; 2 unclassified commands ran after it (make lint-fix, python script)
   Against the last prompt (14:00, "The invoice totals are off by a cent for EUR. Fix it in inv…"):
     invoice.py: changed at 14:04 (src/billing/invoice.py).
     pytest -q tests/test_invoice.py: did not run after the last edit to src/billing/rates.py (14:09); it last failed at 14:08, before that.
@@ -48,10 +49,10 @@ and it never fails the session).
 `assurance hook install` adds it after showing you the change; `assurance hook remove` takes it out:
 
 ```json
-{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "uvx --offline assurance@0.1.39 audit --hook --nudge" } ] } ] } }
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "uvx --offline assurance@0.1.41 audit --hook --nudge" } ] } ] } }
 ```
 
-By hand, run `uvx assurance@0.1.39 --version` once first: `--offline` runs the copy uv already has, so
+By hand, run `uvx assurance@0.1.41 --version` once first: `--offline` runs the copy uv already has, so
 the hook never waits on PyPI.
 
 **Run-log budget** (JSONL with a per-run id):
@@ -207,5 +208,9 @@ carried and never used helped or got in the way is not something a count can say
 - **No dollar figure.** Frontier calls are the cost proxy.
 - **Stall detection needs three identical rounds** with flat progress.
 - A chat transcript with no run id is refused (exit 2), not treated as one run.
+
+**Part of something larger.** On its own this is a tool that checks what an agent did. It is also
+one layer of [Vinci](https://i-ops.dev), the I-Ops runtime these checks were taken out of, and it is
+published separately so the claim it makes can be checked without installing the rest.
 
 See the [root README](https://github.com/i-ops-hq/assurance#readme) and [CHANGELOG.md](CHANGELOG.md).

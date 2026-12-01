@@ -174,4 +174,8 @@ It reads the graph, and the files it names inside the project, on your machine, 
 anywhere. A graph is often committed, so it is read as input from whoever wrote the repository:
 [SECURITY.md](SECURITY.md) says what one cannot make this do.
 
+**Part of something larger.** On its own this is a tool that checks what an agent did. It is also
+one layer of [Vinci](https://i-ops.dev), the I-Ops runtime these checks were taken out of, and it is
+published separately so the claim it makes can be checked without installing the rest.
+
 Apache-2.0.

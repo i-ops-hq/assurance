@@ -1,3 +1,127 @@
+# 0.6.11
+
+- **The command no longer dies on a console that cannot encode an em dash.** `cmd.exe` on a US
+  Windows install uses code page 437, which has no em dash, and any line carrying one raised
+  `UnicodeEncodeError` before it printed. The guard runs as the first statement of `main`, so
+  `--help` and a usage error are covered too, and a character the console cannot represent is
+  replaced rather than fatal.
+- **A records file written before this version can contain a provider's error message, and a
+  message can quote the prompt that caused it.** `--records` is the file this tool tells you is safe
+  to share, and `error` was the one field the workspace salt does not cover. A code was always the
+  intent and the mapping branch enforced it, but a provider sending `error` as a bare string, a list
+  of strings, or a list of error objects fell through to a plain stringification — and the last of
+  those is why "the providers send objects" was no defence, because a list of objects is not a
+  mapping. Three of seven shapes came through verbatim, one carrying an email address and a quoted
+  prompt fragment. Only a code shape passes now; anything else becomes the same `error` the mapping
+  branch already wrote for a message, and a code-shaped string over 64 characters becomes `error`
+  too, because a 65-character code is a message without spaces. **If you have shared a records file
+  written by an earlier version, `error` is the field to check.**
+- **Every records line now says what form its record key is in**, `digest` or `raw`. A reader could
+  not work it out: with a salt set and `--hash-keys` absent, the key is the real key and the salt id
+  is non-empty anyway, so a salt id has never meant the keys were hashed.
+- **Every records line now carries the run id** `--run-record` already carried, so both artifacts
+  agree on one id and anything joining them can count distinct runs. It defaults to the output
+  file's name, which is stable across runs, so counting runs wants `--run` set per run.
+- **`assurance notices` is listed in `assurance --help`, and `drift` and `init` are on the front
+  page.** All three dispatched and all three were absent from a list that claimed to name them. The
+  check that should have caught it compared eight hand-written names against a table of nine, so it
+  missed two and asserted a third that is not forwarded at all. Both lists are now derived from what
+  the front door actually routes, and compared for equality in both directions, so a line naming a
+  command that does not exist fails too.
+- **`pytest` is pinned below 9.2 in the dev extra.** 9.2.0 fails with an internal error on Python
+  **3.10.0** on a test with no project code in it; 9.1.1 does not, and 9.2.0 is fine on 3.12 and
+  3.13. Narrower than it first looked, and said plainly because the first draft of this line was
+  broader: CI's 3.10 jobs have been passing on 9.2.0 all along, on a later 3.10.x, so this was never
+  a CI failure. The pin keeps a developer on 3.10.0 exactly from losing an afternoon to it, and
+  nothing more.
+
+# 0.6.10
+
+- **The digests written into the two shareable artifacts are salted with a secret the workspace
+  holds.** Unsalted, a 16-character digest of a record key is reversible for any predictable key
+  space, and a digest of a reply is the reply whenever the reply space is small — for a classifier
+  returning one of a dozen labels it comes back in microseconds. Salted, the digests still count
+  distinct replies and join across jobs and days, and cannot be enumerated without the salt. The
+  salt lives outside any repository and never enters an artifact; a short salt id does, so a join
+  across two differently salted files fails loudly instead of returning zero matches. With no salt
+  configured the command still works and says on stderr that the digests are reversible, naming the
+  one command that sets one. The claim is salted per workspace, not content-free.
+- **A deeply nested line no longer crashes the reader.** `json.loads` raises `RecursionError` for
+  the same class of input as `JSONDecodeError` — a line that is not what it claims to be — when the
+  nesting outruns the C stack, and only one of the two was caught. It mattered for two reasons
+  beyond tidiness: the published exit table reserves `1` for "something to look at", so a parser
+  crash reported as a finding about the caller's job, and a traceback is the one output path here
+  never designed to be content-free. Caught wherever `JSONDecodeError` is, and not bounded by a
+  depth constant, because the real limit is how much stack is left at the moment of parsing and it
+  moves between machines. An unparseable *manifest* is exit 2, since it is a file the command was
+  told to read.
+- **`--hash-keys`.** The reply-content promise is about prompts and replies, and holds; the record
+  key is caller data and is kept verbatim, because per-key coverage cannot be stated without it.
+  Callers use natural keys and a run record is built to be shared, so this writes a stable digest
+  into `--records` and `--run-record` while the report you read keeps the real keys. Stable across
+  jobs, so lineage and a rollup across days still work on the digest.
+- A file where no line could be read says so, rather than reporting "all returned" of nothing.
+- **`--lineage`: per-key coverage that counts the work, not the lines.** A pipeline resending a
+  failed record must give the resend a new record ID, so keys-sent against keys-returned calls the
+  original a gap and the resend an extra — wrong twice about one record that succeeded. Declare what
+  you resent and each expected key gets one final state: `returned`, `recovered`, `missing`,
+  `refused`, or the latest accounted attempt's verdict. Chains of several hops are followed.
+- **A resend link is declared, never inferred**, and an unmapped key in the output stays an
+  unexpected key. Guessing the edge from a name or an ordering would put a prediction inside a
+  coverage number, and a map that adopts whatever turns up cannot fail.
+- **A malformed resend map is refused with its reason, not resolved**: two resends for one original,
+  a key that is both a resend and a record of its own, a chain past the bound. Which branch was
+  meant is not something to guess at.
+- **`missing` means an absence of information, not a failure.** A key whose attempts all errored is
+  `errored`; `missing` is the only state that means this cannot tell you. The evidence keeps the
+  whole chain, because "truncated then OK" and "OK first time" are the same verdict and very
+  different facts. `expired` never becomes `recovered` without a declared resend, since Anthropic
+  expiry destroys the result.
+- **Check A, request-to-response binding.** Where a provider echoes the request — Bedrock echoes
+  `modelInput` — it is hashed against what went up under that key. `binding_mismatch` means the line
+  answers a different request and the record is refused; `binding_unverified` means the echo was
+  absent or unreadable, which is neither a pass nor an accusation. The hash is over a canonical form
+  (keys sorted, no whitespace, non-ASCII escaped), written down in the module because the caller must
+  reproduce it — over raw bytes a provider's reserialisation would mismatch every record, and a check
+  that always fires is indistinguishable from a broken one.
+- **Check B reaches the per-key report**: `totalRecordCount − processedRecordCount` is a coverage
+  fact, not a footnote about the manifest.
+- **Check C propagates.** With any unknown usage the token sum is a floor on every surface — per-key
+  report, summary, manifest comparison and the emitted run-record lines — because a floor labelled in
+  one place and printed as a total in another is an understatement that reappears where nobody looks.
+- `--fail-on-uncovered [N]` exits 1 above N uncovered keys, and will not pass while the check that
+  finds an empty reply is unconfigured.
+- **`assurance batch sent.jsonl out.jsonl.out`**: what an LLM batch job actually returned, per
+  record — `returned`, `errored`, `truncated`, `empty`, `unreadable`, `expired`, `canceled` or
+  `refused`. Bedrock, OpenAI Batch and Anthropic Message Batches, from local files, no new
+  dependency. `--fail-on-record` and `--fail-on-truncation [rate]` are the CI gates.
+- **A gate does not pass a check that was not configured.** `--fail-on-record` asks about `empty`,
+  so asking for it with no `--token-floor` and no `--item-pattern` exits 1 and says why: only a
+  wholly blank reply could have been found, and exit 0 would report the job clean on the strength
+  of a check that never ran. Naming the states instead (`--fail-on-record errored truncated`) says
+  you did not mean to ask about reply content, and passes. Exit 1 rather than 2 because both
+  READMEs publish 1 as "something it couldn't check" and 2 as "could not run".
+- **`empty` and `unreadable` are separate states.** An empty reply is an observation; an unreadable
+  one is the absence of one. A reply body matching none of the eight shapes this knows is counted
+  and reported, never read as a pass, and `--stop-path` / `--content-path` / `--output-tokens-path`
+  name the fields of a model that shipped after this release.
+- AWS states that `modelOutput`'s format depends on the invocation type: Converse's body calls the
+  stop reason `stopReason` and the InvokeModel bodies call it `completionReason` or `stop_reason`,
+  so a check that greps one name finds no truncation on half of Bedrock. Each body is named
+  separately and the test for truncation runs once per shape.
+- Content-free by construction: `output_tokens`, a 16-character digest prefix, a count of a declared
+  `--item-pattern`, and how much of the reply repeats itself. The text is read and discarded.
+- `--manifest manifest.json.out` compares Bedrock's own six counts against the records:
+  `totalRecordCount − processedRecordCount` is reported as its own category, records never
+  attempted, and the provider's token total is stated beside the sum of the records rather than
+  preferred. A sum with any unknown usage in it is called a floor.
+- `--error-file` for OpenAI, which keeps its failures in a separate file: without it the shortfall
+  is reported as unaccounted for rather than missing.
+- `--run-record` writes the job as `assurance.run/1` lines, so `assurance audit` and
+  `--fail-on-claim` work on a batch job unchanged; `--records` writes one line per record for
+  `assurance drift`. Two files because a run record also carries a task line, an outcome line per
+  check and a claim, and those would sit in the denominator of a rate.
+
 # 0.6.9
 
 - `assurance audit` is described as reading Claude Code **or Codex**, in the command list and in

@@ -15,6 +15,7 @@ from assurance_cli.drift import run_drift
 from assurance_cli.paths import PathEscapeError
 from assurance_cli.pin import _ALLOW_HELP as _PIN_ALLOW_HELP, run_pin_action
 from assurance_cli.setdiff import KeySpecError, diff_sets, format_diff
+from assurance_cli.console import survive_narrow_consoles
 
 
 #: Subcommands that are other packages' commands, forwarded whole: `(module, how to install it)`.
@@ -66,11 +67,14 @@ assurance — your AI agent says it's done. This tells you what it didn't check.
   assurance coupling                      what usually changes with what you changed, and did not
   assurance reach src/money.py            what a change to a file reaches, by a code graph
   assurance clearance src/money.py        ...and whether the asker is cleared for every owner it reaches
+  assurance batch sent.jsonl out.jsonl    what a batch job returned: empty, truncated, unreadable
   assurance diff --expected A --found B   was everything that should have been read, read?
   assurance pin --save | --check          did an MCP server change a tool after you approved it?
   assurance deps package.json             what an install will execute, read without running it
   assurance budget runs.jsonl             where an agent run's budget went, and where it looped
+  assurance drift runs.jsonl --failure 1  did the failure rate shift, or is that run noise?
   assurance authority --example           may a task proceed for the person who asked?
+  assurance init [FOLDER]                 write the baseline a later check or diff reads
   assurance check [FOLDER]                a folder of dated or numbered files: what is absent
 
 Run it after every session: https://github.com/i-ops-hq/assurance#run-it-after-every-session
@@ -118,6 +122,7 @@ class _PrintVersion(argparse.Action):
 
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry for assurance checks."""
+    survive_narrow_consoles()
     # `deps` is forwarded whole, before argparse sees any of it. argparse claims `--help` for the
     # top-level parser no matter what a REMAINDER positional says, so `assurance deps --help`
     # printed this parser's usage and then called the flag unrecognised. Short-circuiting keeps
@@ -125,6 +130,12 @@ def main(argv: list[str] | None = None) -> int:
     tail = list(sys.argv[1:] if argv is None else argv)
     if tail and tail[0] in FORWARDED:
         return _run_forwarded(tail[0], tail[1:])
+    if tail and tail[0] == "batch":
+        # Forwarded whole, like `clearance`, so its own parser owns `--help` and its fifteen flags
+        # are declared once. The `deps` comment below is the reason: a second copy of a sibling's
+        # flags in this file is the drift this repo already has two gates about.
+        from assurance_cli.batch import main as batch_main  # noqa: PLC0415 — lazy, like the siblings
+        return int(batch_main(tail[1:]))
     if tail and tail[0] == "clearance":
         # Lives here rather than in a sibling because it joins two of them, and importing either
         # from the other would give a tool about dependency graphs a worse one. Forwarded the same
@@ -160,6 +171,11 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     sub.add_parser(
+        "notices", add_help=False,
+        help="After each thing the hook said, did the next turn act on it, from the transcripts on this machine",
+    )
+
+    sub.add_parser(
         "serve", add_help=False,
         help="A local endpoint any agent sends its traces or run records to, and any workflow asks for an audit",
     )
@@ -177,6 +193,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser(
         "clearance", add_help=False,
         help="Whether the person who asked is cleared for every owner their change reaches",
+    )
+
+    sub.add_parser(
+        "batch", add_help=False,
+        help="What a batch job actually returned, per record: returned, errored, truncated, empty, unreadable",
     )
 
     init_parser = sub.add_parser("init", help="Write .assurance.json baseline")

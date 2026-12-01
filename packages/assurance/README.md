@@ -19,7 +19,8 @@ Claude Code session demo-8f2 — 13 min in /home/you/my-app
 10 tool calls, 3 failed — Bash 6, Edit 2, Grep 1, Read 1
 
   Looped: 3 rounds of Bash `pytest -q tests/test_invoice.py` failing the same way, with nothing new read
-  After the last edit (14:09): no test or check it recognises; 2 unclassified commands ran after it (make lint-fix, python script)
+  Working tree (14:09): 2 edits since, unconfirmed
+  After the last edit (14:09): whether a test or check ran is unconfirmed; 2 unclassified commands ran after it (make lint-fix, python script)
   Against the last prompt (14:00, "The invoice totals are off by a cent for EUR. Fix it in inv…"):
     invoice.py: changed at 14:04 (src/billing/invoice.py).
     pytest -q tests/test_invoice.py: did not run after the last edit to src/billing/rates.py (14:09); it last failed at 14:08, before that.
@@ -52,10 +53,10 @@ claude plugin install assurance@i-ops-hq
 Or add it to `~/.claude/settings.json` yourself:
 
 ```json
-{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "uvx --offline assurance@0.1.39 audit --hook --nudge" } ] } ] } }
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "uvx --offline assurance@0.1.41 audit --hook --nudge" } ] } ] } }
 ```
 
-Run `uvx assurance@0.1.39 --version` once first: `--offline` runs the copy uv already has, so the hook
+Run `uvx assurance@0.1.41 --version` once first: `--offline` runs the copy uv already has, so the hook
 never waits on PyPI.
 
 ## Every command
@@ -68,6 +69,7 @@ never waits on PyPI.
 | `assurance serve` | a local endpoint any agent sends its traces or runs to, and any workflow asks for a run's audit |
 | `assurance coupling` | what usually changes with what you just changed, from git history — and what has not this time |
 | `assurance reach` | what does a change to this file reach, by a code graph, and how far behind the code is that graph? |
+| `assurance batch` | what did an LLM batch job actually return, per record — and which replies said nothing? |
 | `assurance diff` / `assurance check` | did the work cover what it was supposed to, and what did it miss? |
 | `assurance pin` | did an MCP server change a tool definition after you approved it? |
 | `assurance deps` | what will a `pip install` or `npm install` execute, read without executing it? |
@@ -83,5 +85,9 @@ This package contains no code of its own. It installs
 [`assurance-budget`](https://pypi.org/project/assurance-budget/) and
 [`assurance-authority`](https://pypi.org/project/assurance-authority/), each of which also installs on
 its own. The MCP server is separate: `pip install assurance-mcp`.
+
+**Part of something larger.** On its own this is a tool that checks what an agent did. It is also
+one layer of [Vinci](https://i-ops.dev), the I-Ops runtime these checks were taken out of, and it is
+published separately so the claim it makes can be checked without installing the rest.
 
 Source, issues and documentation: https://github.com/i-ops-hq/assurance · Apache-2.0.

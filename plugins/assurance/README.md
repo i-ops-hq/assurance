@@ -55,4 +55,8 @@ ship something that cannot be listed, the plugin carries the part that asks your
 time, and the part that runs by itself is one command away in the package, where you install it
 yourself and can see it in your own settings.
 
+**Part of something larger.** On its own this is a tool that checks what an agent did. It is also
+one layer of [Vinci](https://i-ops.dev), the I-Ops runtime these checks were taken out of, and it is
+published separately so the claim it makes can be checked without installing the rest.
+
 Source and documentation: https://github.com/i-ops-hq/assurance
