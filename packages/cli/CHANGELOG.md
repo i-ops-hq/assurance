@@ -1,3 +1,9 @@
+# 0.6.12
+
+- **Carries the command list the first-run wizard shows.** `assurance_cli` declares the
+  subcommands and their one-line descriptions and passes them in, so the menu is not a second
+  place the command list lives and cannot disagree with `--help`.
+
 # 0.6.11
 
 - **The command no longer dies on a console that cannot encode an em dash.** `cmd.exe` on a US
