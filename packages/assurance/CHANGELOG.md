@@ -1,3 +1,11 @@
+# 0.1.43
+
+- **Pins the batch above:** budget 0.2.34, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.
+- One change, released on its own rather than held, because it is a defect people are hitting now
+  without being able to see it: the audit could not recognise a project's own `check-*.sh` or
+  `scripts/*.py` checks, so it called tested work untested. Nobody reported it, because that failure
+  looks exactly like an agent ignoring the notice.
+
 # 0.1.42
 
 - **Pins the batch above:** budget 0.2.33, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.
