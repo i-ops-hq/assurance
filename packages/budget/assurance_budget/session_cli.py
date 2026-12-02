@@ -43,6 +43,7 @@ from assurance_budget.compaction import repeated_across_compaction
 from assurance_budget.otel import TRACE_SOURCE, is_trace, read_trace
 from assurance_budget.outcome import outcome, outcome_lines
 from assurance_budget.record import RunRecord, is_run_record, model_lines, model_summary, read_run_record
+from assurance_budget.project_checks import undeclared_reason
 from assurance_budget.sessions import (
     Declared,
     agent_actor,
@@ -152,7 +153,7 @@ def run_hook(stdin_text: str, *, nudge: bool = False) -> int:
         return EXIT_OK
     if "[audit]" in notice.finding:
         declared_note = ""  # the finding says it already
-    out: dict[str, Any] = {"systemMessage": _notice_line(notice, declared_note)}
+    out: dict[str, Any] = {"systemMessage": _notice_line(notice, declared_note, _project_dir(session))}
     if nudge and notice.ask and not data.get("stop_hook_active"):  # a note asks nothing of Claude
         finding = notice.finding.replace(f"{agent_actor(session.source)}'s last message says", "Your last message says")
         context = f"Assurance audit of this session ({notice.level}): {_end_sentence(finding)}"
@@ -182,7 +183,7 @@ def _notice_head(notice: Notice, level: str = "") -> str:
 _UNDECLARABLE = frozenset({"python -", "python -c", "(inside $( ))", "(no command)", "(unparsed)"})
 
 
-def _notice_line(notice: Notice, declared_note: str) -> str:
+def _notice_line(notice: Notice, declared_note: str, project: Path | None = None) -> str:
     """What you see: the finding, then the evidence, then the fix -- one per line.
 
     It used to be a single sentence carrying the paths, the times, the unclassified counts and advice
@@ -217,6 +218,12 @@ def _notice_line(notice: Notice, declared_note: str) -> str:
             )
         else:
             said += "."
+        # Why, when the reason is that the project declares nothing and the command is a script
+        # `hook install` would propose. Said to you, never to Claude, and it counts nothing: a
+        # proposal is not a declaration.
+        reason = undeclared_reason(project, notice.unclassified) if project is not None else ""
+        if reason:
+            said += f" {reason}"
         lines.append(said)
     if notice.fix:
         lines.append(notice.fix)
