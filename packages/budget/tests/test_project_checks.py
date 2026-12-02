@@ -412,3 +412,12 @@ def test_yes_says_to_rerun_without_it(tmp_path: Path, capsys: pytest.CaptureFixt
     project = _repo(tmp_path)
     _install(project, tmp_path, ["--yes"], interactive=True)
     assert "Run `assurance hook install` without --yes to be asked." in capsys.readouterr().out
+
+
+@posix_only
+def test_a_path_that_would_read_as_an_option_is_proposed_with_dot_slash(tmp_path: Path) -> None:
+    """Found by a second outside read: `-odd/check-it.sh` was proposed bare. It still matched runs,
+    since a declared path is compared by its file name, but it is not a command anyone can paste."""
+    project = tmp_path / "p"
+    _file(project / "-odd" / "check-it.sh")
+    assert [c.command for c in detect(project)] == ["./-odd/check-it.sh"]

@@ -149,7 +149,9 @@ def _candidate(entry: os.DirEntry[str], prefix: str, windows: bool) -> Candidate
                 return None
         elif not executable:
             return None
-        return Candidate(path if prefix else f"./{path}", kind, path)
+        # `./` at the top, and wherever the path would otherwise read as an option (`-odd/check.sh`):
+        # the proposal is a command a person can paste and run as it is shown.
+        return Candidate(path if prefix and not path.startswith("-") else f"./{path}", kind, path)
     return None
 
 
