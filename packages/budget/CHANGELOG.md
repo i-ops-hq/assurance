@@ -1,3 +1,27 @@
+# 0.2.34
+
+- **`hook install` now proposes the project's own check commands, and a person declares them.** The
+  audit scored `./check-worker.sh` and `python3 scripts/squiggles.py` as *"no test or check of the
+  project ran"*, because discovery read `package.json`, `Makefile`, `justfile`, `composer.json` and
+  `deno.json` and nothing else. The level that suffered most was the severe one: `stop and check`
+  fires on a commit or a push, which is exactly when somebody runs the full check script. The
+  instruction to write a `.assurance/config.toml` has shipped for weeks and was followed by nobody,
+  this repository included, so the default had to produce the right answer instead of the notice
+  asking more loudly.
+- **The proposal is read from the filesystem, never from a transcript.** `project_checks.detect`
+  looks at names and permission bits only: it opens no file, and it never learns a command from one
+  it watched the agent run. A tool that counted that would let the worker declare its own test,
+  which is the completion principle inverted. `hook install` prints the exact file it would write,
+  writes only on an interactive yes, and adds to an existing `[audit]` rather than replacing it.
+- The report names a missing declaration only where `hook install` would have offered one, so it
+  never asks for something the tool cannot help you write.
+- Measured rather than assumed, and the sample is worth stating: re-scoring **one machine's** last
+  30 days — 52 findings, same transcripts, same scoring code — the share of findings followed goes
+  from 22 to 34 once the project's checks are declared, and `stop and check` from 8 of 25 to 19 of
+  25. A control passing a declaration with no commands in it changes no outcome, so the difference
+  is the declared strings. One developer's transcripts are not a general rate, and this is not
+  offered as one.
+
 # 0.2.33
 
 - **The first run introduces the tool instead of printing a usage string.** `assurance` with no
