@@ -320,8 +320,17 @@ def with_audit_entry(before: str, command: str, kind: str) -> str:
     key_at = _re.search(rf"^\s*{kind}\s*=\s*\[", section, _re.M)
     if key_at is None:
         return before[: start.end()] + f"\n{kind} = [{entry}]" + rest
+    tail = section[key_at.end():]  # the list, from just past its `[`
+    # A list already written one entry to a line gets the new one on a line of its own, in the
+    # indentation the file is already using. Appending after the `[` instead was valid TOML and lost
+    # nothing, and left a person's own file with a long first line ending in a space and the rest
+    # still one to a line: found by running `hook install` on a real repository, 2026-12-02.
+    gap = _re.match(r"[ \t]*(\r?\n)([ \t]*)", tail)
+    if gap is not None:
+        cut = start.end() + key_at.end() + gap.start(1)
+        return before[:cut] + gap.group(1) + (gap.group(2) or "  ") + entry + "," + before[cut:]
     cut = start.end() + key_at.end()
-    return before[:cut] + entry + (", " if section[key_at.end():].lstrip()[:1] != "]" else "") + before[cut:]
+    return before[:cut] + entry + (", " if tail.lstrip()[:1] != "]" else "") + before[cut:]
 
 
 def _user_config_path() -> Path:
