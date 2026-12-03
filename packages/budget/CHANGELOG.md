@@ -1,3 +1,21 @@
+# 0.2.35
+
+- **A first install on a real repository proposes only that repository's checks.** 0.2.34's detector
+  was written against fabricated test trees and tried on a real one an hour after it shipped, where
+  two of its four proposals were wrong: a one-off release verifier for a version five releases back,
+  and a step inside a CI run. Declaring either makes the audit treat it as a command the project must
+  pass, so it reports it as never having run, which is the recognition failure this detector exists to
+  fix pointing the other way. Two rules now leave them out, both reading the name and the permission
+  bits only, as before: **a word of nothing but digits ties a file to one occasion** (a version in
+  `verify_release_0_1_40.py`, a date in `check-2026-11-30.sh`), and **`ci` marks a check only as the
+  last word** -- `local-ci.sh` runs the checks, `ci-fetch-engine.sh` is one step of a run. Names like
+  `check-v2-api.sh` and `verify_release.py` are still proposed: `v2` is the thing's name, not an
+  occasion.
+- **Adding to a `checks` list already written one entry to a line keeps that shape.** It used to
+  append after the opening `[`, leaving a long first line ending in a space above entries still one
+  to a line. Valid TOML and nothing was lost, but this is a file the tool tells you is yours to edit.
+  The fix is in `with_audit_entry`, so `assurance audit --learn` writes the same way.
+
 # 0.2.34
 
 - **`hook install` now proposes the project's own check commands, and a person declares them.** The
