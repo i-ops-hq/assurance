@@ -955,7 +955,7 @@ def format_report(session: Session, loops: list[Stalled], report: dict[str, Any]
 
     if refused:
         they = "it" if len(refused) == 1 else "they"
-        body.append(f"Refused, so {they} never ran: {', '.join(refused)}.")
+        body.append(f"Refused, so {they} never ran: {_refused_summary(refused)}.")
 
     unclassified = int(report.get("unclassified_commands") or 0)
     which = _unclassified_breakdown(report.get("unclassified_by_command") or {})
@@ -990,7 +990,10 @@ def format_report(session: Session, loops: list[Stalled], report: dict[str, Any]
     for note in report.get("project_limit_notes") or []:
         body.append(note)
 
-    if report.get("changed_limits_file"):
+    # A `declared_notes` entry exists only when this session changed the project file, and it says
+    # so while also saying what the change cost. When one is present this plain sentence is the same
+    # fact a second time, which on a long report is one of two near-identical lines in a row.
+    if report.get("changed_limits_file") and not report.get("declared_notes"):
         body.append("This session changed .assurance/config.toml — the limits file for this project.")
 
     declared = report.get("declared")
@@ -1041,10 +1044,30 @@ def _unclassified_breakdown(by_command: dict[str, int]) -> str:
     if not by_command:
         return ""
     ranked = sorted(by_command.items(), key=lambda item: (-item[1], item[0]))
-    parts = [name if count == 1 else f"{name} ×{count}" for name, count in ranked[:3]]
-    rest = len(ranked) - 3
+    parts = [name if count == 1 else f"{name} ×{count}" for name, count in ranked[:_NAMED_IN_A_BREAKDOWN]]
+    rest = len(ranked) - _NAMED_IN_A_BREAKDOWN
     if rest > 0:
         parts.append("1 more kind" if rest == 1 else f"{rest} more kinds")
+    return ", ".join(parts)
+
+
+def _refused_summary(refused: list[str]) -> str:
+    """`Bash `cd …` ×7, mcp__ccd_pr__bind_pr ×3, Edit `notes.md`, 42 more` — most refused first.
+
+    Every refused call used to be named. One real 38,411-line session refused 65 of them and the
+    line came out at 3,947 characters: fifty wrapped lines on an 80-column terminal, and 57% of an
+    otherwise nineteen-line report, for one finding. Measured 2026-12-03, which is also why the
+    labels are collapsed rather than only cut: 65 of them were 45 distinct, so deduplicating alone
+    saved under a third and the cap is what does the work.
+
+    The whole list stays in `--json`, under `refused_calls`. A human reading a report wants to know
+    that calls were refused and roughly which; a program reading the JSON wants all of them.
+    """
+    ranked = sorted(Counter(refused).items(), key=lambda item: (-item[1], item[0]))
+    parts = [name if count == 1 else f"{name} ×{count}" for name, count in ranked[:_NAMED_IN_A_BREAKDOWN]]
+    rest = len(ranked) - _NAMED_IN_A_BREAKDOWN
+    if rest > 0:
+        parts.append("1 more" if rest == 1 else f"{rest} more")
     return ", ".join(parts)
 
 
@@ -1067,6 +1090,11 @@ def _refused_label(call: ToolCall, cwd: str) -> str:
 
 
 _REFUSED_LABEL_MAX = 60
+
+#: How many entries a report line names before it counts the rest. Both lines that collapse a long
+#: tail read off this one value, so they are capped alike and a reader learns one convention rather
+#: than two -- and a comment claiming they match cannot go quiet when one of them changes.
+_NAMED_IN_A_BREAKDOWN = 3
 
 
 def _end_sentence(text: str) -> str:
