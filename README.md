@@ -290,6 +290,7 @@ It's early, and the most useful thing you can do is run it on real work.
 - 🎯 **[It gave a wrong or misleading answer](https://github.com/i-ops-hq/assurance/issues/new?template=wrong-answer.yml)** — the most valuable report there is
 - 🐛 **[Something broke](https://github.com/i-ops-hq/assurance/issues/new?template=bug.yml)**
 - 💡 **[Support another agent, lockfile or framework](https://github.com/i-ops-hq/assurance/issues/new?template=feature.yml)**
+- 📦 **[A batch job said it succeeded and records were missing](https://i-ops.dev/assurance/)** — truncated, dropped, or quietly replaced by a retry under a new ID. That check does not exist yet, and the shape of your failure is how it gets built
 - 🤝 **Contribute** — pick a [`good first issue`](https://github.com/i-ops-hq/assurance/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) and read [CONTRIBUTING.md](CONTRIBUTING.md)
 
 If it's useful to you, a ⭐ helps other people find it.

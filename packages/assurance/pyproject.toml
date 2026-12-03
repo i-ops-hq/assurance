@@ -38,7 +38,7 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://i-ops.dev"
+Homepage = "https://i-ops.dev/assurance/"
 Source = "https://github.com/i-ops-hq/assurance"
 
 # The same entry point `assurance-cli` declares. It is declared here too so that `uvx assurance` and
