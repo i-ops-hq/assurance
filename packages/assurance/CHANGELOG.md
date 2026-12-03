@@ -1,3 +1,12 @@
+# 0.1.44
+
+- **Pins the batch above:** budget 0.2.35, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.
+- Two changes travel together: the detector that shipped yesterday proposing only a project's real
+  checks, and every package now pointing at `i-ops.dev/assurance` rather than a level above it.
+- **`Homepage` is the assurance page on all eight packages**, including the four that declared none.
+  The page it points at has been live for weeks and nothing in the repository linked to it, so the one
+  link PyPI offers led somewhere else.
+
 # 0.1.43
 
 - **Pins the batch above:** budget 0.2.34, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.
