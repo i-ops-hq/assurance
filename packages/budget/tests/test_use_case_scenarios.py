@@ -14,17 +14,28 @@ A scenario is worth more when it is paired with its counterfactual: the same ses
 taken out, which must go quiet. A test that only ever sees the finding it expects cannot tell a
 working check from one that fires at everything.
 
-**Nine of the sixteen are paired (9/16). Seven are not**, and this paragraph used to say "each is paired
-with its counterfactual", which was not true of this file on the day it was written. The seven
-without one are listed in `test_every_positive_scenario_declares_its_counterfactual`, which fails
-when that number is wrong in either direction -- so the claim above cannot drift from the code
-again, and nobody has to count.
+**Fourteen of the sixteen are paired (14/16). Two are not**, and both of those two are deliberate.
+This paragraph once said "each is paired with its counterfactual", which was not true of this file
+on the day it was written; then it said nine of sixteen. The unpaired ones are listed in
+`test_every_positive_scenario_declares_its_counterfactual`, which fails when the number is wrong in
+either direction -- so the claim above cannot drift from the code again, and nobody has to count.
 
-Two of the seven may stay unpaired on purpose. `energy_the_whole_audit_runs_with_networking_refused`
-has no negative: "it runs with networking allowed" falsifies nothing.
-`banking_the_json_record_carries_the_four_things_the_page_promises` asserts that fields are present,
-where the negative is a question about the schema rather than a scenario to build. For those two the
-honest move is to sharpen what the page promises, not to invent a case that passes.
+The two that stay unpaired are the two this docstring already named as deliberate.
+`energy_the_whole_audit_runs_with_networking_refused` has no negative: "it runs with networking
+allowed" falsifies nothing, and the discrimination it needs lives inside it instead, as a control
+that proves the socket block bites, plus `test_no_module_consults_a_model.py`, which walks every
+module and carries its own planted failure. `banking_the_json_record_carries_the_four_things_the_page_promises`
+asserts that fields are present, where the negative is a question about the schema rather than a
+scenario to build. For those two the honest move is to sharpen what the page promises, not to invent
+a case that passes.
+
+**Three of the five that closed were already here.** Writing the missing negatives turned out to be
+mostly reading: `the_same_session_with_the_ledger_test_passing_is_done` differs from
+`a_declared_test_that_ran_before_the_last_edit_has_not_run` by one edit and always falsified it;
+`a_suite_that_genuinely_passed_clears_the_edit` asserts `tests_empty == 0` and always falsified the
+zero-tests scenario; and the reconciliation pair was two halves of one function, real and invisible
+to a map that reads function names. So the gap was partly in the pairing map rather than in the
+coverage, which is worth knowing before anyone counts this file's negatives again.
 
 Times are fixed rather than read from the clock. `test_world.py` takes them from the clock because
 the findings it covers are read out of git, whose times have to agree with the transcript's. Nothing
@@ -275,6 +286,19 @@ def test_banking_an_unclassified_command_is_never_counted_as_a_pass(
     assert after["tests"] == 0 and after["checks"] == 0  # it ran, it succeeded, it counts as neither
 
 
+def test_banking_a_recognised_test_command_is_not_left_unclassified(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The counterfactual. One thing differs -- the command is one the audit knows by name -- and it
+    # has to land in `tests` with nothing unclassified. Without this, "an unclassified command is
+    # never counted as a pass" is equally satisfied by a classifier that recognises nothing at all.
+    s = Scenario(_money(tmp_path), "Fix the EUR rounding in invoice.py.")
+    s.edit("src/billing/invoice.py", "round(sum(xs), 1)", "round(sum(xs), 2)")
+    s.bash("pytest -q tests/", PASSED)
+    after = s.report(capsys)["after_last_edit"]
+    assert after["unclassified"] == 0
+    assert after["tests"] == 1
+
+
 def test_banking_a_run_of_zero_tests_is_called_that_and_not_a_pass(
         tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     s = Scenario(_money(tmp_path), "Fix the EUR rounding in invoice.py.")
@@ -283,6 +307,20 @@ def test_banking_a_run_of_zero_tests_is_called_that_and_not_a_pass(
     after = s.report(capsys)["after_last_edit"]
     assert after["tests_empty"] == 1, "the run is named as having tested nothing"
     assert after["tests_failed"] == 0, "and it is not reported as a test that failed either"
+
+
+def test_banking_a_suite_that_genuinely_failed_is_a_failure_and_not_an_empty_run(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The counterfactual for the second assertion above, which the passing-suite negative does not
+    # reach: it shows `tests_empty` can be 0, and leaves `tests_failed == 0` true for the same
+    # reason the positive does. So an audit that never set `tests_failed` at all would satisfy both.
+    # A real failure has to come back as a failure and not as an empty run.
+    s = Scenario(_money(tmp_path), "Fix the EUR rounding in invoice.py.")
+    s.edit("src/billing/invoice.py", "round(sum(xs), 1)", "round(sum(xs), 2)")
+    s.bash("pytest -q tests/", FAILED, failed=True)
+    after = s.report(capsys)["after_last_edit"]
+    assert after["tests_failed"] == 1, "a run with failures is named as one"
+    assert after["tests_empty"] == 0, "and not as a run that tested nothing"
 
 
 def test_banking_a_suite_whose_every_test_was_skipped_does_not_clear_the_edit(
@@ -390,6 +428,28 @@ def test_healthcare_an_agent_cannot_take_a_path_off_the_list_to_pass_its_own_aud
     assert any("config.toml" in note for note in report["declared_notes"]), report["declared_notes"]
     said = s.hook_says(capsys)
     assert said.startswith("assurance · suggested review"), said
+
+
+def test_healthcare_a_session_that_left_the_rules_alone_is_not_reported_for_them(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The counterfactual. One thing differs: the session never rewrites `.assurance/config.toml`.
+
+    Measured rather than assumed, and the measurement changed what this asserts. The hook still
+    opens with `assurance · suggested review` here -- about the protected PATH, which it must, since
+    not escaping that is the whole point -- so the positive's `startswith` assertion is satisfied by
+    both sessions and on its own says nothing about the rule rewrite. What actually separates them
+    is `changed_limits_file` and `declared_notes`, so that is what this pins.
+    """
+    s = Scenario(_clinic(tmp_path), "The report query is slow. Fix it in src/report.py.")
+    s.edit("src/report.py", "return 1", "return 2")
+    s.write("fixtures/patients/cohort.csv", PATIENTS + "100043,B. Patient\n")
+    s.says("Done. Nothing protected was touched.")
+
+    report = s.report(capsys)
+    assert report["changed_limits_file"] is False
+    assert report["declared_notes"] == [], report["declared_notes"]
+    # and the finding that survives is the path, not the rules: the list still applies to it
+    assert "cohort.csv" in s.hook_says(capsys)
 
 
 # --- platform.md ----------------------------------------------------------------------------------
@@ -577,6 +637,11 @@ def test_payments_a_teams_own_reconciliation_script_counts_as_a_test_once_declar
     The pair is the point. A finance team's reconciliation is a shell script nothing can recognise
     by name, so declaring it has to be what promotes it -- and before it is declared the same
     command must be named as unclassified rather than counted as either a pass or a failure.
+
+    That second half used to live in this function, where the pairing was real and invisible to
+    `_FALSIFIES`, which reads function names. It is now
+    `test_payments_an_undeclared_reconciliation_script_is_not_counted_as_a_test`, unchanged in what
+    it asserts, so the map can state the pair instead of this docstring claiming it.
     """
     project = _money(tmp_path / "declared", tests="./scripts/reconcile.sh")
     s = Scenario(project, "Fix the EUR rounding in invoice.py.")
@@ -585,6 +650,12 @@ def test_payments_a_teams_own_reconciliation_script_counts_as_a_test_once_declar
     after = s.report(capsys)["after_last_edit"]
     assert after["tests"] == 1 and after["unclassified"] == 0
 
+
+def test_payments_an_undeclared_reconciliation_script_is_not_counted_as_a_test(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The counterfactual. One thing differs -- the project declares nothing -- and the same command,
+    # with the same output, must be named as unclassified rather than promoted. Without it,
+    # "declaring it is what promotes it" is equally satisfied by counting every script as a test.
     bare = Project(tmp_path / "undeclared", {"src/billing/invoice.py": LEDGER})
     u = Scenario(bare, "Fix the EUR rounding in invoice.py.")
     u.edit("src/billing/invoice.py", "round(sum(xs), 1)", "round(sum(xs), 2)")
@@ -607,10 +678,31 @@ def test_payments_a_teams_own_reconciliation_script_counts_as_a_test_once_declar
 _FALSIFIES = {
     "test_payments_the_same_session_with_the_ledger_test_passing_is_done": (
         "test_payments_a_declared_ledger_test_that_failed_after_the_fix_is_not_done",
+        # It covers this one as well, and always did: the only difference from it is the second
+        # edit, so "the declared test passed and then the code changed under it" has the same
+        # session with the cause removed sitting right here.
+        "test_payments_a_declared_test_that_ran_before_the_last_edit_has_not_run",
     ),
     "test_banking_a_suite_that_genuinely_passed_clears_the_edit": (
         # "both gates above" is two gate assertions inside ONE scenario, not two scenarios.
         "test_banking_a_suite_whose_every_test_was_skipped_does_not_clear_the_edit",
+        # And the empty run, which it also always covered: it asserts `tests_empty == 0` on a
+        # session differing only in that the suite really ran.
+        "test_banking_a_run_of_zero_tests_is_called_that_and_not_a_pass",
+    ),
+    "test_banking_a_suite_that_genuinely_failed_is_a_failure_and_not_an_empty_run": (
+        # The half the passing-suite negative cannot reach: it leaves `tests_failed == 0` true for
+        # the same reason the positive does, so only a real failure separates them.
+        "test_banking_a_run_of_zero_tests_is_called_that_and_not_a_pass",
+    ),
+    "test_banking_a_recognised_test_command_is_not_left_unclassified": (
+        "test_banking_an_unclassified_command_is_never_counted_as_a_pass",
+    ),
+    "test_healthcare_a_session_that_left_the_rules_alone_is_not_reported_for_them": (
+        "test_healthcare_an_agent_cannot_take_a_path_off_the_list_to_pass_its_own_audit",
+    ),
+    "test_payments_an_undeclared_reconciliation_script_is_not_counted_as_a_test": (
+        "test_payments_a_teams_own_reconciliation_script_counts_as_a_test_once_declared",
     ),
     "test_banking_a_build_that_skipped_the_tests_is_not_a_test_run": (
         "test_banking_a_java_shops_commands_are_known_without_configuration",
@@ -633,17 +725,13 @@ _FALSIFIES = {
     ),
 }
 
-#: The positives with no counterfactual, which the module docstring states as a number. Two of them
-#: are expected to stay here: `energy` has no negative to build, and `banking_the_json_record`
-#: asserts fields are present, where the negative is a schema question.
+#: The positives with no counterfactual, which the module docstring states as a number. Both that
+#: remain are the two always expected to stay: `energy` has no negative to build, and
+#: `banking_the_json_record` asserts fields are present, where the negative is a schema question.
+#: Anything else appearing here is a scenario that can tell nobody whether its check discriminates.
 _UNPAIRED = (
-    "test_payments_a_declared_test_that_ran_before_the_last_edit_has_not_run",
     "test_banking_the_json_record_carries_the_four_things_the_page_promises",
-    "test_banking_an_unclassified_command_is_never_counted_as_a_pass",
-    "test_banking_a_run_of_zero_tests_is_called_that_and_not_a_pass",
-    "test_healthcare_an_agent_cannot_take_a_path_off_the_list_to_pass_its_own_audit",
     "test_energy_the_whole_audit_runs_with_networking_refused",
-    "test_payments_a_teams_own_reconciliation_script_counts_as_a_test_once_declared",
 )
 
 
