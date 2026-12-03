@@ -99,6 +99,76 @@ def test_the_rule_is_names_and_execute_bits_at_the_top_and_one_folder_down(tmp_p
     ]
 
 
+@posix_only
+def test_a_one_off_verifier_and_a_ci_step_are_not_proposed(tmp_path: Path) -> None:
+    """The four files a first `hook install` found in a real repository, 2026-12-02. Two are that
+    project's checks. The other two are not, and declaring either is the recognition problem pointed
+    the other way: `[audit] checks` is what the project must pass, so a verifier for a release five
+    versions back, and a CI step that fetches an engine, would be reported as never having run."""
+    project = tmp_path / "p"
+    _file(project / "scripts" / "check_generators.py", "print(1)\n", executable=False)
+    _file(project / "scripts" / "check_public_mirror.py", "print(1)\n", executable=False)
+    _file(project / "scripts" / "ci-fetch-engine.sh")
+    _file(project / "scripts" / "verify_release_0_1_40.py", "print(1)\n", executable=False)
+    assert [c.command for c in detect(project)] == [
+        "python scripts/check_generators.py",
+        "python scripts/check_public_mirror.py",
+    ]
+
+
+@posix_only
+def test_a_word_of_only_digits_means_one_occasion(tmp_path: Path) -> None:
+    project = tmp_path / "p"
+    _file(project / "check-site.sh")
+    _file(project / "check-2026-11-30.sh")  # written for one day
+    _file(project / "check-v2-api.sh")  # `v2` is the thing's name, not an occasion
+    _file(project / "verify_release_0_1_40.py", "print(1)\n", executable=False)
+    _file(project / "verify_release.py", "print(1)\n", executable=False)  # no version: a standing check
+    assert [c.command for c in detect(project)] == [
+        "./check-site.sh", "./check-v2-api.sh", "python verify_release.py",
+    ]
+
+
+@posix_only
+def test_ci_marks_a_check_only_as_the_last_word(tmp_path: Path) -> None:
+    """`ci-x` is the CI's x and `x-ci` is x's CI, so the prefix is a step and the suffix is the run."""
+    project = tmp_path / "p"
+    _file(project / "ci")
+    _file(project / "ci-check.sh")  # a check, whatever word comes first
+    _file(project / "ci-fetch-engine.sh")
+    _file(project / "ci-build.sh")
+    _file(project / "local-ci.sh")
+    assert [c.command for c in detect(project)] == ["./ci", "./ci-check.sh", "./local-ci.sh"]
+
+
+@posix_only
+def test_a_list_already_one_entry_to_a_line_keeps_that_shape(tmp_path: Path) -> None:
+    """Writing into a real repository's config, 2026-12-02, put every new entry after the `[` on the
+    opening line and left it ending in a space. It parsed and lost nothing -- six entries became ten
+    and every original was kept -- but this is a file a person is told is theirs to read and edit."""
+    project = _repo(tmp_path)
+    _config(project).parent.mkdir()
+    _config(project).write_text(
+        "# mine, keep this\n[audit]\nchecks = [\n"
+        '  "cloudflare/check-worker.sh",\n  "python3 scripts/squiggles.py",\n]\n',
+        encoding="utf-8",
+    )
+    proposal = propose(project)
+    assert proposal is not None
+    write(proposal)
+    assert _config(project).read_text(encoding="utf-8").split("\n") == [
+        "# mine, keep this",
+        "[audit]",
+        "checks = [",
+        '  "./check-site.sh",',
+        '  "cloudflare/check-auth.sh",',
+        '  "cloudflare/check-worker.sh",',
+        '  "python3 scripts/squiggles.py",',
+        "]",
+        "",
+    ]
+
+
 def test_finding_candidates_opens_no_file(tmp_path: Path) -> None:
     """Names and modes only. A detector that opens files can open a transcript, and one that opens a
     script to read what it runs is guessing from text the agent may have written this session."""
