@@ -21,7 +21,10 @@ The rule, so a reviewer can predict it:
 - Looked at: the project's top folder and each folder one level down, skipping hidden folders and the
   usual dependency and build folders (`node_modules`, `.venv`, `dist`, ...).
 - A name marks a test or check when its first or last word, split on `-`, `_` and `.`, is one of
-  `test`, `tests` (a test) or `check`, `checks`, `verify`, `lint`, `ci` (a check).
+  `test`, `tests` (a test) or `check`, `checks`, `verify`, `lint`, `ci` (a check). `ci` counts only
+  as the last word: `local-ci.sh` is the CI run, `ci-fetch-engine.sh` is one step inside it.
+- A name holding a word of nothing but digits is left out: `verify_release_0_1_40.py` was written
+  for one release and `check-2026-11-30.sh` for one day.
 - A name holding anything but letters, digits and `._+-` is left out: it would not be one command.
 - A shell script (`.sh`, `.bash`, or no extension) counts when it is executable, and is proposed as
   the path it is run by: `./check-site.sh`, `cloudflare/check-auth.sh`.
@@ -42,6 +45,11 @@ from pathlib import Path
 #: Words that, first or last in a file's name, mark it a test or a check.
 TEST_WORDS = frozenset({"test", "tests"})
 CHECK_WORDS = frozenset({"check", "checks", "verify", "lint", "ci"})
+#: Of those, the words that mark a check only as the LAST word. In English `ci-x` is the CI's x and
+#: `x-ci` is x's CI, so `local-ci.sh` runs the checks and `ci-fetch-engine.sh` is one step of a CI
+#: run. The file that taught this fetches a binary; declaring it would have made the audit insist on
+#: a build step before it would call a session checked.
+TAIL_ONLY_WORDS = frozenset({"ci"})
 
 #: Folders never looked in: dependencies, environments and build output, which hold other people's
 #: scripts. Hidden folders (`.git`, `.venv`, `.github`) are skipped as well.
@@ -53,6 +61,11 @@ _SHELL = frozenset({".sh", ".bash", ""})
 #: Letters, digits and `._+-`: a file named `check-x;y.sh` or `check it.sh` would not be one command.
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9._+-]+$")
 _PYTEST_MODULE = re.compile(r"^(?:test_.*|.*_test|tests?|conftest)$")
+#: A word of nothing but digits ties a file to one occasion -- a version in `verify_release_0_1_40.py`,
+#: a date in `check-2026-11-30.sh`. A standing check is not named after the release it was written
+#: for, and declaring one would have the audit report a command nobody runs again as never run:
+#: the recognition problem this module exists for, pointing the other way.
+_NUMBERED = re.compile(r"^[0-9]+$")
 #: A folder bigger than this is not read past this many entries: a check is not the 5001st file.
 _MAX_ENTRIES = 5_000
 #: More than this many is a list nobody reads; the rest are counted and named as left out.
@@ -124,7 +137,11 @@ def _candidate(entry: os.DirEntry[str], prefix: str, windows: bool) -> Candidate
     words = [w for w in re.split(r"[-_.]", stem.lower()) if w]
     if not words:
         return None
-    ends = (words[0], words[-1])
+    if any(_NUMBERED.match(w) for w in words):  # a version or a date: this file had one occasion
+        return None
+    # The last word is always read; the first is read unless it is a word that only marks a check at
+    # the end, so `ci-fetch-engine.sh` is a step of the CI and `local-ci.sh` and `ci` are the CI.
+    ends = (words[-1],) if words[0] in TAIL_ONLY_WORDS else (words[0], words[-1])
     if any(w in TEST_WORDS for w in ends):
         kind = "tests"
     elif any(w in CHECK_WORDS for w in ends):
@@ -316,6 +333,6 @@ def _toml(text: str) -> str:
 
 
 __all__ = [
-    "CHECK_WORDS", "Candidate", "MAX_PROPOSED", "NEW_FILE_HEADER", "Proposal", "TEST_WORDS", "detect",
-    "propose", "undeclared_reason", "write",
+    "CHECK_WORDS", "Candidate", "MAX_PROPOSED", "NEW_FILE_HEADER", "Proposal", "TAIL_ONLY_WORDS",
+    "TEST_WORDS", "detect", "propose", "undeclared_reason", "write",
 ]
