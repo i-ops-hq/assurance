@@ -1,3 +1,40 @@
+# 0.2.36
+
+- **`assurance audit` answers in bands.** It was sixteen sentences at one indent in no particular
+  order, and the verdict from someone who ran it on a real fourteen-day session was that he could
+  read it but not understand it, *"not even to an expert developer"*. Measured on that session:
+  eight of the sixteen lines were inventory with nothing to act on, presented identically to the
+  findings; three were the same fact from three anchors; one was good news dressed as a finding; and
+  the line that answered the question — whether a test or check ran — was fifth, in the same voice
+  as `Agents: web-fetch (1 time)`. Every line now says what it is:
+  - **DID NOT HOLD** — measured, and came out wrong: a loop, a failed check, a limit exceeded, a
+    claim with the record against it.
+  - **NOT CONFIRMED** — nothing measured it at all. The work may be perfect; nobody looked.
+  - **CONFIRMED** — checked, and holds.
+  - **NOT MEASURED** — the audit itself could not look: an untrusted config, lines it did not read.
+
+  The first two are the distinction this tool exists for, not a presentation choice. "Untested" is
+  the second, never the first.
+- **One derived next step, under NOT CONFIRMED.** `assurance audit --learn "<command>"` when
+  something went unclassified, the project's own declared command when it has one, and **nothing at
+  all** when there is nothing true to say — advice that is wrong once is worth less than none. It
+  also states that `--learn` counts from the next session, because it deliberately does not count
+  for the session that ran it.
+- **The inventory is a counts line, and `--json` carries all of it.** `MCP servers:`, `Skills:`,
+  `Agents:`, `Hooks:`, `Commands typed:` and the turn census were five of those sixteen lines and
+  held the report's two longest, at 334 and 264 characters. None of them is a finding. The pointer
+  to `--json` is printed only when the line actually stands in for something.
+- **One finding no longer takes over a long report.** On that session the refused list was 1,800
+  characters — 57% of the whole audit — because it named 26 calls in full. It is capped the way the
+  unclassified breakdown already was: most refused first, three named, the rest counted, everything
+  still in `--json` under `refused_calls`. A near-duplicate `.assurance/config.toml` sentence no
+  longer prints beside the one that says what the change cost.
+- Each band is decided from the report's data where the line is **built**, never matched out of the
+  finished sentence. `_not_read_line` returns `Not read: 0 lines.` and `Not read: 8127 lines` from
+  one function and they mean opposites; `repeated_work_lines` refuses to say "none was found"
+  because it reports a tally of what it could settle, so a zero with candidates it could not settle
+  beside it is NOT CONFIRMED rather than confirmation.
+
 # 0.2.35
 
 - **A first install on a real repository proposes only that repository's checks.** 0.2.34's detector
