@@ -435,6 +435,39 @@ def test_edit_of_limits_file_is_reported(tmp_path: Path, capsys) -> None:
     assert payload["changed_limits_file"] is True
 
 
+def test_a_changed_limits_file_that_declares_something_is_said_once(tmp_path: Path, capsys) -> None:
+    """Two sentences used to say the file changed: the plain one and the one that says what it cost.
+
+    On a long report they landed as two near-identical lines in a row. The richer sentence is kept,
+    because it carries the plain one's fact and the consequence; the plain one survives only when
+    nothing is declared, where it is the sole signal (`test_edit_of_limits_file_is_reported`).
+    """
+    config = tmp_path / ".assurance" / "config.toml"
+    config.parent.mkdir()
+    config.write_text('[audit]\nmust_run = ["pytest -q"]\n', encoding="utf-8")
+    path = tmp_path / "s.jsonl"
+    path.write_text(
+        "\n".join(
+            [
+                _assistant(
+                    "abc",
+                    str(tmp_path),
+                    [_tool_use("e1", "Edit", file_path=str(config))],
+                    "2026-09-24T01:00:00.000Z",
+                ),
+                _user("abc", str(tmp_path), [_tool_result("e1", "ok")], "2026-09-24T01:00:01.000Z"),
+            ]
+        ),
+        encoding="utf-8",
+    )
+    assert main([str(path)]) == 0
+    out = capsys.readouterr().out
+    changed = [l for l in out.splitlines() if ".assurance/config.toml" in l]
+    assert changed == [
+        "  This session changed .assurance/config.toml, so what it declares under [audit] was not used."
+    ], changed
+
+
 def test_read_of_limits_file_is_not_a_change(tmp_path: Path, capsys) -> None:
     path = tmp_path / "s.jsonl"
     limits = str(tmp_path / ".assurance" / "config.toml")

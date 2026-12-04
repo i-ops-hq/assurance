@@ -194,3 +194,52 @@ def test_a_refused_file_is_named_by_its_end_when_its_path_is_long(tmp_path: Path
     (label,) = json.loads(capsys.readouterr().out)["refused_calls"]
     assert label.startswith("Write `…") and label.endswith(f"{os.sep}level11{os.sep}settings.json`")
     assert len(label) <= len("Write ``") + 60
+
+
+def test_many_refused_calls_do_not_become_the_whole_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Naming every refused call made one finding 57% of a report.
+
+    Measured on a real 38,411-line session on 2026-12-03: 65 refused calls rendered as a single
+    3,947-character line, fifty wrapped lines of an eighty-column terminal out of eighty-seven.
+    The report was otherwise nineteen lines. The line now names the three most refused and counts
+    the rest, and the full list stays in `--json`.
+    """
+    steps = [_edit(tmp_path), _step("Bash", {"command": "pytest -q"}, "1 passed in 0.02s")]
+    steps += [_step("Bash", {"command": "git push"}, AUTO_MODE, error=True, denial="automode-blocked")] * 7
+    steps += [_step("Bash", {"command": "rm -rf build"}, AUTO_MODE, error=True, denial="automode-blocked")] * 3
+    steps += [_step("Bash", {"command": "curl https://example.invalid"}, AUTO_MODE, error=True, denial="automode-blocked")] * 2
+    for name in ("alpha", "bravo", "charlie", "delta", "echo"):
+        steps.append(_step("Bash", {"command": f"./{name}.sh"}, AUTO_MODE, error=True, denial="automode-blocked"))
+    path = _transcript(tmp_path, steps)
+
+    assert main([str(path), "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["refused"] == 17, report["refused"]
+    assert len(report["refused_calls"]) == 17, "the JSON keeps every one of them"
+    assert len(set(report["refused_calls"])) == 8
+
+    assert main([str(path)]) == 0
+    line = next(l for l in capsys.readouterr().out.splitlines() if "never ran:" in l)
+    assert "Bash `git push` ×7" in line
+    assert "Bash `rm -rf build` ×3" in line
+    assert "Bash `curl https://example.invalid` ×2" in line
+    assert "5 more" in line, line
+    for once in ("alpha", "bravo", "charlie", "delta", "echo"):
+        assert once not in line, f"{once} was counted, not named"
+    assert len(line) < 200, f"the line is {len(line)} characters: {line}"
+
+
+def test_one_unnamed_refused_call_is_one_more_not_1_more_kinds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Four distinct refusals name three and count one, and the count reads as English."""
+    steps = [_edit(tmp_path), _step("Bash", {"command": "pytest -q"}, "1 passed in 0.02s")]
+    for name in ("alpha", "bravo", "charlie", "delta"):
+        steps.append(_step("Bash", {"command": f"./{name}.sh"}, AUTO_MODE, error=True, denial="automode-blocked"))
+    path = _transcript(tmp_path, steps)
+    assert main([str(path)]) == 0
+    line = next(l for l in capsys.readouterr().out.splitlines() if "never ran:" in l)
+    assert line.endswith("1 more."), line
+    assert "1 more kind" not in line
