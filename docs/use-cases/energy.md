@@ -71,6 +71,6 @@ and anything — it reads what a session did, after the fact, and says what was 
 Tested: [`test_energy_the_whole_audit_runs_with_networking_refused`][t], which asserts the refusal
 fires on a real connection attempt before trusting the audit's silence.
 
-[t]: ../../packages/budget/tests/test_use_case_scenarios.py
+[t]: ../../packages/budget/assurance_budget/cases/test_use_case_scenarios.py
 
 [All use cases](README.md) · [Back to the README](../../README.md)
