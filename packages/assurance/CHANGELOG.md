@@ -1,3 +1,13 @@
+# 0.1.45
+
+- **Pins the batch above:** budget 0.2.36, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.
+- One change, and it is the one people see first: **`assurance audit` now answers in bands** —
+  DID NOT HOLD, NOT CONFIRMED, CONFIRMED, NOT MEASURED — with the inventory collapsed to a counts
+  line and one derived next step. It is released rather than held because the report being hard to
+  read is a defect every user meets on their first run, and because the previous release is what
+  made that plain: it cut the longest line from 1,800 characters to 190 and the report still could
+  not be understood, which is how we learned the problem was never length.
+
 # 0.1.44
 
 - **Pins the batch above:** budget 0.2.35, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.
