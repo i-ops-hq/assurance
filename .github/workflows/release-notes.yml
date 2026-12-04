@@ -68,8 +68,16 @@ jobs:
             VERSION="${TAG#*-v}"
             if [ "$PKG" = "assurance" ]; then DIST=assurance; else DIST="assurance-$PKG"; fi
 
+            # `on=0` and not `exit`: awk must read `git show` to completion. Exiting at the next
+            # heading closes the pipe while git is still writing, and git then dies of SIGPIPE --
+            # which `pipefail` turns into the whole step failing with 141 and printing nothing at
+            # all. That is not hypothetical: budget-v0.2.34, v0.2.35 and v0.2.36 each failed this
+            # way, while every tag of every other package succeeded. budget/CHANGELOG.md is 74 KB
+            # and the next largest is 34 KB, so budget is the only one whose blob outruns the pipe
+            # buffer before awk has finished with it. Reading the file to the end costs
+            # microseconds and cannot race.
             SECTION=$(git show "$TAG:packages/$PKG/CHANGELOG.md" \
-              | awk -v v="# $VERSION" '$0 == v {on=1; next} on && /^# / {exit} on {print}')
+              | awk -v v="# $VERSION" '$0 == v {on=1; next} on && /^# / {on=0} on {print}')
             if [ -z "$(echo "$SECTION" | tr -d '[:space:]')" ]; then
               echo "::error::packages/$PKG/CHANGELOG.md at $TAG has no '# $VERSION' section"; exit 1
             fi
