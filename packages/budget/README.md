@@ -22,7 +22,10 @@ $ assurance audit examples/audit/sample-session.jsonl
 Claude Code session demo-8f2 — 13 min in /home/you/my-app
 10 tool calls, 3 failed — Bash 6, Edit 2, Grep 1, Read 1
 
+DID NOT HOLD
   Looped: 3 rounds of Bash `pytest -q tests/test_invoice.py` failing the same way, with nothing new read
+
+NOT CONFIRMED
   Working tree (14:09): 2 edits since, unconfirmed
   After the last edit (14:09): whether a test or check ran is unconfirmed; 2 unclassified commands ran after it (make lint-fix, python script)
   Against the last prompt (14:00, "The invoice totals are off by a cent for EUR. Fix it in inv…"):
@@ -30,8 +33,12 @@ Claude Code session demo-8f2 — 13 min in /home/you/my-app
     pytest -q tests/test_invoice.py: did not run after the last edit to src/billing/rates.py (14:09); it last failed at 14:08, before that.
     Only what the last prompt names is checked here; whether the work does what it asks is not.
   Not classified: 2 shell commands (make lint-fix, python script), so whether they read, wrote or tested anything is unknown.
-  Also in the transcript: 1 assistant turn, 1 user turn, 1 bookkeeping record.
+  → assurance audit --learn "<the command that tests this project>"  — counts from the next session, never this one
+
+CONFIRMED
   Not read: 0 lines.
+
+  2 turns
 ```
 
 `assurance audit --demo` prints this from any folder, and `assurance audit --session <id>` audits one

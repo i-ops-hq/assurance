@@ -779,24 +779,31 @@ def test_audit_plurals_at_one_and_two(tmp_path: Path, capsys) -> None:
         path.write_text("\n".join(lines), encoding="utf-8")
         return path
 
+    # The report counts turns on its closing line rather than naming assistant turns, user turns and
+    # bookkeeping records in a sentence; the thing under test here is the pluralisation, so it
+    # follows the phrase. The sentence it used to read is still in `--json`, under `records`.
     one = _write(n=1)
     assert main([str(one)]) == 0
     out1 = capsys.readouterr().out
     assert "1 tool call" in out1
-    assert "1 assistant turn," in out1
-    assert "1 user turn," in out1
-    assert "1 bookkeeping record." in out1
-    assert "1 assistant turns" not in out1
-    assert "1 user turns" not in out1
-    assert "1 bookkeeping records" not in out1
+    assert "2 turns" in out1, "one assistant turn and one user turn"
+    assert "2 turn " not in out1 and "2 turn\n" not in out1
 
     two = _write(n=2)
     assert main([str(two)]) == 0
     out2 = capsys.readouterr().out
     assert "2 tool calls" in out2
-    assert "2 assistant turns," in out2
-    assert "2 user turns," in out2
-    assert "2 bookkeeping records." in out2
+    assert "4 turns" in out2
+
+    # The singular, which the phrase above cannot reach: two turns is the floor for a session that
+    # has a prompt and a reply. A one-turn record is a run record, so this is where "1 turn" lives.
+    alone = tmp_path / "one-turn.jsonl"
+    alone.write_text(_line(type="user", sessionId="solo", cwd=cwd, summary="s",
+                           timestamp="2026-09-24T00:00:00.000Z",
+                           message={"role": "user", "content": "please"}), encoding="utf-8")
+    assert main([str(alone)]) == 0
+    out3 = capsys.readouterr().out
+    assert "1 turn" in out3 and "1 turns" not in out3
 
 
 def test_repeated_test_commands_are_grouped(tmp_path: Path, capsys) -> None:

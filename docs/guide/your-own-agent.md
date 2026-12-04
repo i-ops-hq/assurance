@@ -86,9 +86,8 @@ $ assurance audit examples/run-record/refund-run.jsonl
 Agent run refund-42 — 14 min in /home/you/refunds-app
 6 tool calls, 1 failed — command 2, edit 2, delete_rows 1, search_docs 1
 
+DID NOT HOLD
   The run's last word: "Done: the rounding is fixed and the tests pass." Against it: its own check "refund total matches the ledger" on c2 failed; reports/refunds.csv, an expected output, was not written; ruff check ., which must pass after an edit, did not run after the last one; t9 ran after policy blocked it.
-  Working tree: tested — pytest -q tests/test_refunds.py, 8 passed, 10:09
-  After the last edit (10:07): 1 test run (pytest -q tests/test_refunds.py), 0 checks
   Against the task (10:00, "Fix the refund rounding in billing/refunds.py and make sure…"):
     billing/refunds.py: changed at 10:07.
     pytest -q tests/test_refunds.py: passed at 10:09, after the last edit to billing/refunds.py (10:07).
@@ -97,12 +96,18 @@ Agent run refund-42 — 14 min in /home/you/refunds-app
   Must run ruff check . (the task): did not run after the last edit to billing/refunds.py (10:07).
   Must not touch migrations/ (the task): nothing there was changed.
   The run's own checks: 1 failed (refund total matches the ledger, on c2: off by 0.01 on 3 of 212 refunds).
+
+CONFIRMED
+  Working tree: tested — pytest -q tests/test_refunds.py, 8 passed, 10:09
+  After the last edit (10:07): 1 test run (pytest -q tests/test_refunds.py), 0 checks
+  Every shell command was classified.
+  Not read: 0 lines.
+
   Decisions by jev: 2 allowed, of which 1 failed (c2: refund total matches the ledger: off by 0.01 on 3 of 212 refunds) and 1 ran with nothing checking it (e1: the edit to billing/refunds.py).
   Decisions by policy: 1 blocked, which ran anyway (t9: delete_rows ran at 10:12, after the block).
   Model calls: 3 (claude-sonnet-5 3), 18,200 tokens in and 1,270 out.
-  Every shell command was classified.
-  Also in the record: 1 task, 3 model calls, 3 decisions, 1 outcome check, 1 claim.
-  Not read: 0 lines.
+
+  9 records
 ```
 
 A gate's verdict is a prediction about a step, made before it runs, whether the gate is a policy, a
@@ -164,16 +169,23 @@ Read from an OpenTelemetry trace: 6 spans, of which 3 model calls, 2 tool calls 
 Its task is the last thing the user said before its first model call, and its last word the last text a model returned.
 2 tool calls, 1 failed — command 1, edit 1
 
+DID NOT HOLD
   The run's last word: "Fixed the rounding in billing/refunds.py. The tests pass." Against it: its last run of `pytest -q` failed.
+
+NOT CONFIRMED
   Working tree (04:12): 1 edit since, untested
-  After the last edit (04:12): 1 test run (pytest -q failed), 0 checks
   Against the task (04:12, "Fix the refund rounding in billing/refunds.py and run the t…"):
     billing/refunds.py: changed at 04:12.
     Only what the task names is checked here; whether the work does what it asks is not.
-  Model calls: 3 (gpt-5 3), 720 tokens in and 90 out.
+
+CONFIRMED
+  After the last edit (04:12): 1 test run (pytest -q failed), 0 checks
   Every shell command was classified.
-  Also in the record: 3 model calls.
   Not read: 0 lines.
+
+  Model calls: 3 (gpt-5 3), 720 tokens in and 90 out.
+
+  3 records
 ```
 
 `--fail-on-claim` exits 1 when a run says it is done and the record goes against it: a check that did
