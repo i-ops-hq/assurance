@@ -4,6 +4,8 @@
 
 **Your AI agent says it's done. Assurance tells you what it didn't check.**
 
+[<img src="https://i.ytimg.com/vi/Q2LnSK3Mo7M/hqdefault.jpg" alt="Watch the demo: Your AI agent said it's done. Assurance checks what it skipped." width="420">](https://youtu.be/Q2LnSK3Mo7M)
+
 [![PyPI](https://img.shields.io/pypi/v/assurance?label=pypi&color=2563eb)](https://pypi.org/project/assurance/)
 [![Python](https://img.shields.io/pypi/pyversions/assurance?color=2563eb)](https://pypi.org/project/assurance/)
 [![tests](https://github.com/i-ops-hq/assurance/actions/workflows/tests.yml/badge.svg)](https://github.com/i-ops-hq/assurance/actions/workflows/tests.yml)
