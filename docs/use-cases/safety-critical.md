@@ -67,6 +67,6 @@ certification artifact.
 Tested: [`test_safety_critical_requirements_with_no_test_behind_them_are_named`][t], with the
 withdrawn-requirement direction and a complete trace beside it.
 
-[t]: ../../packages/cli/tests/test_use_case_scenarios.py
+[t]: ../../packages/cli/assurance_cli/cases/test_use_case_scenarios.py
 
 [All use cases](README.md) · [Back to the README](../../README.md)
