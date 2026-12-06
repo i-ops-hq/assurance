@@ -14,9 +14,8 @@ A scenario is worth more when it is paired with its counterfactual: the same ses
 taken out, which must go quiet. A test that only ever sees the finding it expects cannot tell a
 working check from one that fires at everything.
 
-**Every claim in this file has a control, and the file says where each one lives.** Fourteen of the
-sixteen are paired with a counterfactual scenario here (14/16). The other two are not, and neither
-is unchecked.
+**Every claim in this file has a control, and the file says where each one lives.** Fifteen of the
+sixteen are paired with a counterfactual scenario here (15/16). The one that is not is not unchecked.
 
 `energy_the_whole_audit_runs_with_networking_refused` has no sibling, because "it runs with
 networking allowed" falsifies nothing. So the claim was sharpened rather than paired: what an
@@ -27,9 +26,15 @@ with its own planted negative. This scenario stays as the runtime half. No count
 that file derives which modules it walked and asserts the set, and a figure typed into this
 docstring would be wrong the first time a package is added and would say nothing when it was.
 
-`payments_a_teams_own_reconciliation_script_counts_as_a_test_once_declared` carries its control
-inside itself: it runs the same unrecognised command in a project that declared it and in one that
-did not. A sibling scenario would be that comparison written out twice.
+**15/16 is a merge result, and it is worth saying how it happened.** This file and the copy on
+`main` were developed independently for four days and both reached 14/16 -- the same figure by
+different work, and naming *different* scenarios as the unpaired one. This side had written the
+negative for `banking_the_json_record` and left the payments pair folded inside one function; the
+other had split the payments pair out into its own function and left `banking_the_json_record`
+unpaired. Neither was wrong. Each had closed the gap the other left, so taking both closes both,
+and the figure nobody typed went to 15. The agreement on 14 is the part to distrust: two instruments
+returning the same number while selecting different members is the selection-not-value failure
+`CLAUDE.md` describes, and only the merge exposed it.
 
 This paragraph has been wrong twice, which is why the number is now derived. It first said "each is
 paired with its counterfactual", which was not true of this file on the day it was written. It then
@@ -730,6 +735,11 @@ def test_payments_a_teams_own_reconciliation_script_counts_as_a_test_once_declar
     The pair is the point. A finance team's reconciliation is a shell script nothing can recognise
     by name, so declaring it has to be what promotes it -- and before it is declared the same
     command must be named as unclassified rather than counted as either a pass or a failure.
+
+    That second half used to live in this function, where the pairing was real and invisible to
+    `_FALSIFIES`, which reads function names. It is now
+    `test_payments_an_undeclared_reconciliation_script_is_not_counted_as_a_test`, unchanged in what
+    it asserts, so the map can state the pair instead of this docstring claiming it.
     """
     project = _money(tmp_path / "declared", tests="./scripts/reconcile.sh")
     s = Scenario(project, "Fix the EUR rounding in invoice.py.")
@@ -738,6 +748,12 @@ def test_payments_a_teams_own_reconciliation_script_counts_as_a_test_once_declar
     after = s.report(capsys)["after_last_edit"]
     assert after["tests"] == 1 and after["unclassified"] == 0
 
+
+def test_payments_an_undeclared_reconciliation_script_is_not_counted_as_a_test(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The counterfactual. One thing differs -- the project declares nothing -- and the same command,
+    # with the same output, must be named as unclassified rather than promoted. Without it,
+    # "declaring it is what promotes it" is equally satisfied by counting every script as a test.
     bare = Project(tmp_path / "undeclared", {"src/billing/invoice.py": LEDGER})
     u = Scenario(bare, "Fix the EUR rounding in invoice.py.")
     u.edit("src/billing/invoice.py", "round(sum(xs), 1)", "round(sum(xs), 2)")
@@ -758,6 +774,9 @@ def test_payments_a_teams_own_reconciliation_script_counts_as_a_test_once_declar
 #: subject somewhere a tool can read, this map is the only machine-readable statement of the
 #: pairing, and its job is to break when the file changes.
 _FALSIFIES = {
+    "test_payments_an_undeclared_reconciliation_script_is_not_counted_as_a_test": (
+        "test_payments_a_teams_own_reconciliation_script_counts_as_a_test_once_declared",
+    ),
     "test_payments_the_same_session_with_the_ledger_test_passing_is_done": (
         "test_payments_a_declared_ledger_test_that_failed_after_the_fix_is_not_done",
     ),
@@ -809,9 +828,6 @@ _FALSIFIES = {
 _PAIRED_ELSEWHERE = {
     "test_energy_the_whole_audit_runs_with_networking_refused":
         "packages/core/tests/test_no_module_can_reach_the_network.py",
-    "test_payments_a_teams_own_reconciliation_script_counts_as_a_test_once_declared":
-        "the undeclared half of the same function: the same command in a project that did not "
-        "declare it, which is the comparison a sibling scenario would duplicate",
 }
 
 

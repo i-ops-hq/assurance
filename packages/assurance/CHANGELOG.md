@@ -1,3 +1,30 @@
+# 0.1.45
+
+- **Pins the batch above:** budget 0.2.36, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.
+- One change, and it is the one people see first: **`assurance audit` now answers in bands** —
+  DID NOT HOLD, NOT CONFIRMED, CONFIRMED, NOT MEASURED — with the inventory collapsed to a counts
+  line and one derived next step. It is released rather than held because the report being hard to
+  read is a defect every user meets on their first run, and because the previous release is what
+  made that plain: it cut the longest line from 1,800 characters to 190 and the report still could
+  not be understood, which is how we learned the problem was never length.
+
+# 0.1.44
+
+- **Pins the batch above:** budget 0.2.35, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.
+- Two changes travel together: the detector that shipped yesterday proposing only a project's real
+  checks, and every package now pointing at `i-ops.dev/assurance` rather than a level above it.
+- **`Homepage` is the assurance page on all eight packages**, including the four that declared none.
+  The page it points at has been live for weeks and nothing in the repository linked to it, so the one
+  link PyPI offers led somewhere else.
+
+# 0.1.43
+
+- **Pins the batch above:** budget 0.2.34, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.
+- One change, released on its own rather than held, because it is a defect people are hitting now
+  without being able to see it: the audit could not recognise a project's own `check-*.sh` or
+  `scripts/*.py` checks, so it called tested work untested. Nobody reported it, because that failure
+  looks exactly like an agent ignoring the notice.
+
 # 0.1.42
 
 - **Pins the batch above:** budget 0.2.33, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.

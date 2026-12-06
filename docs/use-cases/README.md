@@ -39,14 +39,14 @@ A use-case page is marketing until something runs it. So each claim here has a s
 that builds the situation the page describes -- files in a project, and a transcript in the shape
 Claude Code writes -- runs the real command, and asserts what comes back:
 
-**9 pages, 37 cases.** They ship inside the packages they test, so running them needs no clone and
+**9 pages, 38 cases.** They ship inside the packages they test, so running them needs no clone and
 no development setup:
 
 ```bash
 uvx --with assurance --from 'pytest>=8,<9.2' pytest --pyargs assurance_budget.cases assurance_cli.cases
 ```
 
-It reports **38 tests**, not 37: the extra one is the check that holds the pairing figure below to
+It reports **39 tests**, not 38: the extra one is the check that holds the pairing figure below to
 what the files actually contain, and it runs alongside the cases because it is one of them in every
 way except subject.
 
@@ -58,8 +58,8 @@ way except subject.
 A case is worth more when it is paired with a control: the same situation with the cause taken out,
 which has to come back quiet. A check that fires at everything satisfies the first half on its own,
 and a test that only ever sees the finding it expects cannot tell the two apart. Every claim on the
-session pages has one -- **14 of the 16** paired with a control in the same file, and the remaining
-two naming where theirs lives instead, which a test refuses to accept unless the file it names
+session pages has one -- **15 of the 16** paired with a control in the same file, and the remaining
+one naming where its control lives instead, which a test refuses to accept unless the file it names
 exists.
 
 Those controls were then checked the way a control has to be: each was run against a deliberately

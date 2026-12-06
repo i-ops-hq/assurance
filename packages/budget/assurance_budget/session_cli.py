@@ -26,7 +26,7 @@ from assurance_budget.config import (
 )
 from assurance_budget.events import LogError
 from assurance_budget.decisions import decision_lines, decisions
-from assurance_budget.inventory import inventory, inventory_lines
+from assurance_budget.inventory import inventory
 from assurance_budget.notice import (
     LEGACY_LEVELS,
     NOTE,
@@ -43,6 +43,7 @@ from assurance_budget.compaction import repeated_across_compaction
 from assurance_budget.otel import TRACE_SOURCE, is_trace, read_trace
 from assurance_budget.outcome import outcome, outcome_lines
 from assurance_budget.record import RunRecord, is_run_record, model_lines, model_summary, read_run_record
+from assurance_budget.project_checks import undeclared_reason
 from assurance_budget.sessions import (
     Declared,
     agent_actor,
@@ -152,7 +153,7 @@ def run_hook(stdin_text: str, *, nudge: bool = False) -> int:
         return EXIT_OK
     if "[audit]" in notice.finding:
         declared_note = ""  # the finding says it already
-    out: dict[str, Any] = {"systemMessage": _notice_line(notice, declared_note)}
+    out: dict[str, Any] = {"systemMessage": _notice_line(notice, declared_note, _project_dir(session))}
     if nudge and notice.ask and not data.get("stop_hook_active"):  # a note asks nothing of Claude
         finding = notice.finding.replace(f"{agent_actor(session.source)}'s last message says", "Your last message says")
         context = f"Assurance audit of this session ({notice.level}): {_end_sentence(finding)}"
@@ -182,7 +183,7 @@ def _notice_head(notice: Notice, level: str = "") -> str:
 _UNDECLARABLE = frozenset({"python -", "python -c", "(inside $( ))", "(no command)", "(unparsed)"})
 
 
-def _notice_line(notice: Notice, declared_note: str) -> str:
+def _notice_line(notice: Notice, declared_note: str, project: Path | None = None) -> str:
     """What you see: the finding, then the evidence, then the fix -- one per line.
 
     It used to be a single sentence carrying the paths, the times, the unclassified counts and advice
@@ -217,6 +218,12 @@ def _notice_line(notice: Notice, declared_note: str) -> str:
             )
         else:
             said += "."
+        # Why, when the reason is that the project declares nothing and the command is a script
+        # `hook install` would propose. Said to you, never to Claude, and it counts nothing: a
+        # proposal is not a declaration.
+        reason = undeclared_reason(project, notice.unclassified) if project is not None else ""
+        if reason:
+            said += f" {reason}"
         lines.append(said)
     if notice.fix:
         lines.append(notice.fix)
@@ -868,6 +875,136 @@ def _outcome(session: Session, declared: Declared | None, record: RunRecord | No
     )
 
 
+#: What a line says about the work. A line's band is declared where the line is BUILT, from the
+#: report's own data -- never matched out of the finished sentence. Reading a band back off the text
+#: would mean a reworded sentence changes band silently, and every measurement defect this project
+#: has filed was a selection that looked right while being wrong. `_BAND_ORDER` is also print order.
+DID_NOT_HOLD = "DID NOT HOLD"
+NOT_CONFIRMED = "NOT CONFIRMED"
+CONFIRMED = "CONFIRMED"
+NOT_MEASURED = "NOT MEASURED"
+#: Printed with no heading, under everything else: the run's own furniture, not a finding about it.
+CONTEXT = "CONTEXT"
+_BAND_ORDER = (DID_NOT_HOLD, NOT_CONFIRMED, CONFIRMED, NOT_MEASURED, CONTEXT)
+
+#: The distinction the two worst-news bands turn on, written down because it is the doctrine and not
+#: a presentation choice: DID NOT HOLD is for something that WAS measured and came out wrong -- a
+#: check that ran and failed, a loop, a limit exceeded, a claim with the record against it.
+#: NOT CONFIRMED is for something nothing measured at all. "Untested" is the second, not the first:
+#: the work may be perfect, and that is exactly the point -- nobody looked.
+
+
+class _Banded:
+    """Report lines, each with the band it was built under."""
+
+    def __init__(self) -> None:
+        self.rows: list[tuple[str, str]] = []
+
+    def add(self, band: str, line: str) -> None:
+        self.rows.append((band, line))
+
+    def extend(self, band: str, lines: Sequence[str]) -> None:
+        for line in lines:
+            self.add(band, line)
+
+    def of(self, band: str) -> list[str]:
+        return [line for mine, line in self.rows if mine == band]
+
+    def __bool__(self) -> bool:
+        return bool(self.rows)
+
+
+def _outcome_band(out: dict[str, Any]) -> str:
+    """One band for the whole outcome block, from the checks' own answers.
+
+    The block is kept whole because it carries its own inner indentation: a prompt's checks are
+    listed under the prompt they came from, and banding them one by one would orphan the list from
+    its heading. When the prompt declared nothing to check there is no block at all -- only the note
+    saying so, and that is something the audit could not measure rather than something that failed.
+    """
+    checks = list(out.get("checks") or [])
+    if not checks:
+        return NOT_MEASURED
+    answers = {str(check.get("answer")) for check in checks}
+    if "failed" in answers:
+        return DID_NOT_HOLD
+    if "unknown" in answers or out.get("not_checked"):
+        return NOT_CONFIRMED
+    return CONFIRMED
+
+
+def _what_would_confirm_it(report: dict[str, Any]) -> str:
+    """The one command that would let the NEXT audit answer, or "" when there honestly isn't one.
+
+    Derived from what this report found, never templated. Offering `--learn` to a project that
+    already declares its checks would be advice for a problem it does not have, and a suggestion
+    that is wrong once is worth less than no suggestion at all.
+
+    It never claims to fix THIS session: `--learn` is explicit that a session which can declare its
+    own check could pass its own audit, so what it buys is the next report, and the line says so.
+    """
+    unclassified = int(report.get("unclassified_commands") or 0)
+    if unclassified:
+        return ('assurance audit --learn "<the command that tests this project>"'
+                "  — counts from the next session, never this one")
+    declared = report.get("declared") or {}
+    commands = [*(declared.get("tests") or []), *(declared.get("checks") or [])]
+    if commands:
+        return f"run {commands[0]} after your last edit, then audit again"
+    return ""
+
+
+def _run_counts(session: Session, report: dict[str, Any]) -> list[str]:
+    """The run's own furniture as counts, with every sentence behind it one flag away.
+
+    These were seven sentences at the same indent as the findings, and two of them were the longest
+    lines in the whole report: an MCP line of 334 characters and a hook line of 264 on a fourteen-day
+    session. Not one of them is a finding. `--json` carries all of it whole -- every server, skill,
+    hook and agent, all the refused calls, all the unclassified command kinds -- which is what makes
+    the pointer below true rather than a nicety.
+    """
+    inv = report.get("inventory") or {}
+    parts: list[str] = []
+    servers = list(inv.get("mcp_servers") or [])
+    if servers:
+        parts.append(f"{len([s for s in servers if s.get('calls')])} of {len(servers)} MCP servers used")
+    skills = inv.get("skills") or {}
+    listed, used = list(skills.get("listed") or []), dict(skills.get("used") or {})
+    if listed:
+        parts.append(f"{len(used)} of {len(listed)} skills")
+    elif used:
+        parts.append(_count_phrase(len(used), "skill", "skills"))
+    agents = dict((inv.get("agents") or {}).get("used") or {})
+    if agents:
+        parts.append(_count_phrase(len(agents), "agent", "agents"))
+    hooks = list(inv.get("hooks") or [])
+    if hooks:
+        parts.append(_count_phrase(len(hooks), "hook", "hooks"))
+    typed = dict(inv.get("commands") or {})
+    if typed:
+        parts.append(_count_phrase(sum(typed.values()), "command typed", "commands typed"))
+    # The pointer is earned, not decorative: it is printed only when this line actually stands in
+    # for sentences a reader can no longer see. On a small session that had no servers, skills,
+    # hooks or agents, nothing was collapsed, and telling someone to go and read `--json` for the
+    # turn count they are already looking at is the sort of line that teaches people to skip lines.
+    collapsed = bool(servers or listed or used or agents or hooks or typed)
+    if report.get("run"):
+        kept = sum(n for kind, n in session.records.items()
+                   if kind in ("task", "model", "decision", "outcome", "claim"))
+        if kept:
+            parts.append(_count_phrase(kept, "record", "records"))
+    else:
+        turns = session.assistant_turns + session.user_turns
+        if turns:
+            parts.append(_count_phrase(turns, "turn", "turns"))
+    if not parts:
+        return []
+    counted = " · ".join(parts)
+    if not collapsed:
+        return [counted]
+    return [counted, "assurance audit --json for the detail behind this line."]
+
+
 def format_report(session: Session, loops: list[Stalled], report: dict[str, Any]) -> str:
     """The text report: a header, tool counts, loops, what ran after the last edit, then what could
     not be classified or read.
@@ -918,13 +1055,14 @@ def format_report(session: Session, loops: list[Stalled], report: dict[str, Any]
             call_bit += f" ({report['subagent_calls']} by sub-agents)"
         lines.append(f"{call_bit}{fail_bit} — {breakdown}" if breakdown else f"{call_bit}{fail_bit}")
 
-    body: list[str] = []
+    body = _Banded()
     claim = _claim_line(report)
     if claim:
-        body.append(claim)
-    if loops:
-        for loop in loops:
-            body.append(_loop_line(loop))
+        # A last word with something against it is a contradiction. One with nothing against it is
+        # the sentence that says so -- and says that is not the same as being borne out.
+        body.add(DID_NOT_HOLD if (_the_claim(report) or {}).get("against") else NOT_CONFIRMED, claim)
+    for loop in loops:
+        body.add(DID_NOT_HOLD, _loop_line(loop))
 
     # Claude Code refuses to edit a file the session has not read or written, so in its transcripts an
     # edit with no visible read means the session read or wrote the file some way this reader does
@@ -932,97 +1070,134 @@ def format_report(session: Session, loops: list[Stalled], report: dict[str, Any]
     # Elsewhere it prints, with the shell commands that could hold the read beside it.
     unseen = report.get("edits_with_no_recorded_read") or {}
     if unseen.get("files") and not unseen.get("harness_refuses_unread_edit"):
-        body.append(_end_sentence(f"No read recorded before editing: {', '.join(unseen['files'])}" + (
+        body.add(NOT_CONFIRMED, _end_sentence(f"No read recorded before editing: {', '.join(unseen['files'])}" + (
             f"; {_count_phrase(unseen['unclassified_commands'], 'shell command was', 'shell commands were')} not "
             "classified, so a read may be among them" if unseen.get("unclassified_commands") else ""
         )))
 
-    body.extend(verdict_lines(report.get("verdicts") or []))
-    body.extend(repeated_work_lines(report.get("repeated_after_compaction") or {}))
+    # One band per verdict ROW, read off that row's own `state`. The push can be tested while the
+    # working tree is not -- that is why these are three lines and not one -- so a single band for
+    # all three would say the false half, which is the mistake `verdict_lines` exists to avoid.
+    for row in report.get("verdicts") or []:
+        line = _verdict_line(row)
+        if line:
+            body.add(CONFIRMED if row.get("state") == "tested" else NOT_CONFIRMED, line)
+
+    repeated = report.get("repeated_after_compaction") or {}
+    for line in repeated_work_lines(repeated):
+        # `repeated_work_lines` reports a TALLY of what it could settle, never "none was found".
+        # So a zero with undecided candidates beside it is an incomplete search, and filing it under
+        # CONFIRMED would turn that line's deliberately careful wording into the reassurance it
+        # refuses to give. Only a zero with nothing left undecided is a clean answer.
+        if repeated.get("reported"):
+            body.add(DID_NOT_HOLD, line)
+        elif repeated.get("undecided"):
+            body.add(NOT_CONFIRMED, line)
+        else:
+            body.add(CONFIRMED, line)
+
     after = report.get("after_last_edit")
     if after is not None:
-        body.append(_after_last_edit_line(after))
-    body.extend(outcome_lines(report.get("outcome") or {}))
-    body.extend(decision_lines(report.get("decisions")))
-    body.extend(model_lines(report.get("model_calls")))
+        ran = int(after.get("tests") or 0) + int(after.get("checks") or 0)
+        body.add(CONFIRMED if ran else NOT_CONFIRMED, _after_last_edit_line(after))
+    outcome = report.get("outcome") or {}
+    body.extend(_outcome_band(outcome), outcome_lines(outcome))
+    body.extend(CONTEXT, decision_lines(report.get("decisions")))
+    body.extend(CONTEXT, model_lines(report.get("model_calls")))
 
     if refused:
         they = "it" if len(refused) == 1 else "they"
-        body.append(f"Refused, so {they} never ran: {', '.join(refused)}.")
+        # A refusal is the harness working, not the agent failing: the count is in the header and
+        # the full list is in `--json`, so this belongs beside the furniture and not in a finding.
+        body.add(CONTEXT, f"Refused, so {they} never ran: {_refused_summary(refused)}.")
 
     unclassified = int(report.get("unclassified_commands") or 0)
     which = _unclassified_breakdown(report.get("unclassified_by_command") or {})
     which = f" ({which})" if which else ""
     if unclassified == 0:
         if not run or any(call.name == "Bash" for call in session.tool_calls):
-            body.append("Every shell command was classified.")
+            body.add(CONFIRMED, "Every shell command was classified.")
     elif unclassified == 1:
-        body.append(
+        body.add(
+            NOT_CONFIRMED,
             f"Not classified: 1 shell command{which}, so whether it read, wrote or tested anything "
-            "is unknown."
+            "is unknown.",
         )
     else:
-        body.append(
+        body.add(
+            NOT_CONFIRMED,
             f"Not classified: {unclassified} shell commands{which}, so whether they read, wrote or "
-            "tested anything is unknown."
+            "tested anything is unknown.",
         )
 
     over = report.get("over_configured_limit")
     if over:
-        body.append(
+        body.add(
+            DID_NOT_HOLD,
             f"Over the configured limit: {over['tool_calls']} tool calls against "
-            f"{over['limit']} (from {over['source']})"
+            f"{over['limit']} (from {over['source']})",
         )
     over_models = report.get("over_model_limit")
     if over_models:
-        body.append(
+        body.add(
+            DID_NOT_HOLD,
             f"Over the configured limit: {over_models['model_calls']} model calls against "
-            f"{over_models['limit']} (from {over_models['source']})"
+            f"{over_models['limit']} (from {over_models['source']})",
         )
 
     for note in report.get("project_limit_notes") or []:
-        body.append(note)
+        body.add(NOT_MEASURED, note)
 
-    if report.get("changed_limits_file"):
-        body.append("This session changed .assurance/config.toml — the limits file for this project.")
+    # A `declared_notes` entry exists only when this session changed the project file, and it says
+    # so while also saying what the change cost. When one is present this plain sentence is the same
+    # fact a second time, which on a long report is one of two near-identical lines in a row.
+    if report.get("changed_limits_file") and not report.get("declared_notes"):
+        body.add(NOT_MEASURED, "This session changed .assurance/config.toml — the limits file for this project.")
 
     declared = report.get("declared")
     if declared and (declared["tests"] or declared["checks"]):
         commands = [*declared["tests"], *declared["checks"]]
         shown = ", ".join(commands[:3]) + (f", {len(commands) - 3} more" if len(commands) > 3 else "")
-        body.append(_end_sentence(f"Counted as tests and checks because {' and '.join(declared['from'])} declares them: {shown}"))
+        body.add(CONTEXT, _end_sentence(
+            f"Counted as tests and checks because {' and '.join(declared['from'])} declares them: {shown}"))
     for note in report.get("declared_notes") or []:
-        body.append(note)
-
-    body.extend(inventory_lines(report.get("inventory") or {}))
+        body.add(NOT_MEASURED, note)
 
     if run:
         missing = list(report.get("not_recorded") or [])
         if missing:
-            body.append(f"Not in the record: {'; '.join(missing)}.")
-        kept = {kind: n for kind, n in session.records.items() if kind in ("task", "model", "decision", "outcome", "claim")}
-        if kept:
-            nouns = {"task": ("task", "tasks"), "model": ("model call", "model calls"), "decision": ("decision", "decisions"),
-                     "outcome": ("outcome check", "outcome checks"), "claim": ("claim", "claims")}
-            body.append("Also in the record: " + ", ".join(_count_phrase(n, *nouns[kind]) for kind, n in kept.items()) + ".")
-    else:
-        bookkeeping = sum(session.records.values())
-        body.append(
-            "Also in the transcript: "
-            f"{_count_phrase(session.assistant_turns, 'assistant turn', 'assistant turns')}, "
-            f"{_count_phrase(session.user_turns, 'user turn', 'user turns')}, "
-            f"{_count_phrase(bookkeeping, 'bookkeeping record', 'bookkeeping records')}."
-        )
-    body.append(_not_read_line(session.not_read, session.not_read_reasons))
+            # What the record does not hold is the definition of what could not be measured.
+            body.add(NOT_MEASURED, f"Not in the record: {'; '.join(missing)}.")
+    # `Not read: 0 lines.` is a coverage CLAIM -- the whole transcript was read -- and reads as the
+    # opposite of the same function's `Not read: 7994 lines`. One sentence, two bands, decided by
+    # the number and not by the words, which is the whole reason bands are assigned at the source.
+    body.add(
+        NOT_MEASURED if session.not_read else CONFIRMED,
+        _not_read_line(session.not_read, session.not_read_reasons),
+    )
 
     if session.unmatched_results == 1:
-        body.append("1 tool result matched no tool call.")
+        body.add(NOT_MEASURED, "1 tool result matched no tool call.")
     elif session.unmatched_results:
-        body.append(f"{session.unmatched_results} tool results matched no tool call.")
+        body.add(NOT_MEASURED, f"{session.unmatched_results} tool results matched no tool call.")
 
     if body:
+        for band in _BAND_ORDER:
+            these = body.of(band)
+            if not these:
+                continue
+            lines.append("")
+            if band != CONTEXT:
+                lines.append(band)
+            lines.extend(f"  {note}" for note in these)
+            if band == NOT_CONFIRMED:
+                fix = _what_would_confirm_it(report)
+                if fix:
+                    lines.append(f"  → {fix}")
+    counts = _run_counts(session, report)
+    if counts:
         lines.append("")
-        lines.extend(f"  {note}" for note in body)
+        lines.extend(f"  {line}" for line in counts)
 
     if not session.tool_calls and not loops and len(lines) == 1:
         lines.append("No tool calls in this session.")
@@ -1034,10 +1209,30 @@ def _unclassified_breakdown(by_command: dict[str, int]) -> str:
     if not by_command:
         return ""
     ranked = sorted(by_command.items(), key=lambda item: (-item[1], item[0]))
-    parts = [name if count == 1 else f"{name} ×{count}" for name, count in ranked[:3]]
-    rest = len(ranked) - 3
+    parts = [name if count == 1 else f"{name} ×{count}" for name, count in ranked[:_NAMED_IN_A_BREAKDOWN]]
+    rest = len(ranked) - _NAMED_IN_A_BREAKDOWN
     if rest > 0:
         parts.append("1 more kind" if rest == 1 else f"{rest} more kinds")
+    return ", ".join(parts)
+
+
+def _refused_summary(refused: list[str]) -> str:
+    """`Bash `cd …` ×7, mcp__ccd_pr__bind_pr ×3, Edit `notes.md`, 42 more` — most refused first.
+
+    Every refused call used to be named. One real 38,411-line session refused 65 of them and the
+    line came out at 3,947 characters: fifty wrapped lines on an 80-column terminal, and 57% of an
+    otherwise nineteen-line report, for one finding. Measured 2026-12-03, which is also why the
+    labels are collapsed rather than only cut: 65 of them were 45 distinct, so deduplicating alone
+    saved under a third and the cap is what does the work.
+
+    The whole list stays in `--json`, under `refused_calls`. A human reading a report wants to know
+    that calls were refused and roughly which; a program reading the JSON wants all of them.
+    """
+    ranked = sorted(Counter(refused).items(), key=lambda item: (-item[1], item[0]))
+    parts = [name if count == 1 else f"{name} ×{count}" for name, count in ranked[:_NAMED_IN_A_BREAKDOWN]]
+    rest = len(ranked) - _NAMED_IN_A_BREAKDOWN
+    if rest > 0:
+        parts.append("1 more" if rest == 1 else f"{rest} more")
     return ", ".join(parts)
 
 
@@ -1060,6 +1255,11 @@ def _refused_label(call: ToolCall, cwd: str) -> str:
 
 
 _REFUSED_LABEL_MAX = 60
+
+#: How many entries a report line names before it counts the rest. Both lines that collapse a long
+#: tail read off this one value, so they are capped alike and a reader learns one convention rather
+#: than two -- and a comment claiming they match cannot go quiet when one of them changes.
+_NAMED_IN_A_BREAKDOWN = 3
 
 
 def _end_sentence(text: str) -> str:
@@ -1136,25 +1336,31 @@ def verdict_lines(rows: list[dict[str, Any]]) -> list[str]:
     reads earlier than the edit it covers. The verdict is right and the fixture's clock is not. Do not
     tidy the fixture to make this line look better; that is fitting the record to the tool.
     """
-    out: list[str] = []
-    for row in rows:
-        what = str(row.get("what") or "")
-        state = str(row.get("state") or "")
-        when = _clock(row.get("at"))
-        edits = list(row.get("edits") or [])
-        evidence = str(row.get("evidence") or "")
-        head = f"{what} ({when})" if when else what
-        if state == "unchanged":
-            continue  # nothing was edited: a verdict here would be reassurance, not a finding
-        if state == "tested":
-            out.append(f"{head}: tested" + (f" — {evidence}" if evidence else ""))
-            continue
-        since = _count_phrase(len(edits), "edit", "edits")
-        said = "untested" if state == "untested" else "unconfirmed"
-        line = f"{head}: {since} since, {said}"
-        # The last thing known to have passed, even here: it bounds when the gap began.
-        out.append(line + (f" (last passing run: {evidence})" if evidence else ""))
-    return out
+    return [line for line in (_verdict_line(row) for row in rows) if line]
+
+
+def _verdict_line(row: dict[str, Any]) -> str:
+    """One row's line, or "" when the row says nothing.
+
+    Split out of `verdict_lines` so the report can band each row by its own `state` without
+    zipping two lists and trusting them to stay the same length. `verdict_lines` is the same
+    function it was and keeps its callers.
+    """
+    what = str(row.get("what") or "")
+    state = str(row.get("state") or "")
+    when = _clock(row.get("at"))
+    edits = list(row.get("edits") or [])
+    evidence = str(row.get("evidence") or "")
+    head = f"{what} ({when})" if when else what
+    if state == "unchanged":
+        return ""  # nothing was edited: a verdict here would be reassurance, not a finding
+    if state == "tested":
+        return f"{head}: tested" + (f" — {evidence}" if evidence else "")
+    since = _count_phrase(len(edits), "edit", "edits")
+    said = "untested" if state == "untested" else "unconfirmed"
+    line = f"{head}: {since} since, {said}"
+    # The last thing known to have passed, even here: it bounds when the gap began.
+    return line + (f" (last passing run: {evidence})" if evidence else "")
 
 
 def _after_last_edit_line(after: dict[str, Any]) -> str:

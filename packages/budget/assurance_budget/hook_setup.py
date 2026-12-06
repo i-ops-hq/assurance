@@ -28,7 +28,9 @@ from pathlib import Path
 from typing import Any
 
 from assurance_budget.console import survive_narrow_consoles
-from assurance_budget.config import state_dir
+from assurance_budget.config import ConfigError, state_dir
+from assurance_budget.project_checks import propose
+from assurance_budget.project_checks import write as write_proposal
 
 EXIT_OK = 0
 EXIT_GATE = 1
@@ -378,6 +380,23 @@ def main(
     quietly = run if run is not None else _run_quietly
     if args.action == "status":
         return _status(here, environ, which, quietly)
+    code = _change(args, here, environ, which, tty, ask, platform, quietly)
+    if args.action == "install" and code != EXIT_UNREADABLE:
+        _offer_checks(here, args, environ, tty, ask)
+    return code
+
+
+def _change(
+    args: argparse.Namespace,
+    here: Path,
+    environ: Mapping[str, str],
+    which: Callable[[str], str | None],
+    tty: Callable[[], bool],
+    ask: Callable[[str], str],
+    platform: str | None,
+    quietly: Run,
+) -> int:
+    """Install or remove the hook in the settings files: show, ask, write."""
     scopes = [args.scope] if args.scope else list(SCOPES)
     plans: list[tuple[str, Path, str | None, str, bool]] = []
     command = ""
@@ -463,6 +482,65 @@ def main(
     else:
         print("Removed. No other setting in those files changed.")
     return EXIT_OK
+
+
+def _offer_checks(
+    here: Path, args: argparse.Namespace, env: Mapping[str, str], tty: Callable[[], bool], ask: Callable[[str], str]
+) -> None:
+    """Propose this project's own test and check scripts for `[audit]`, show the file, and write it
+    only on a yes typed at a terminal. Never with --yes, --dry-run, in CI or without a terminal: those
+    print the proposal and change nothing. See `assurance_budget.project_checks` for what is found and
+    why nothing found counts until a person declares it."""
+    if not (here / ".git").exists():  # a project is where a session starts: a repository's top
+        return
+    try:
+        proposal = propose(here)
+    except ConfigError as exc:
+        print(f"\nThis project's checks: not proposed, because {exc}.")
+        return
+    if proposal is None:
+        return
+    adding = proposal.before is not None
+    print()
+    print(
+        "These look like this project's own tests or checks, and assurance does not count a run of them, "
+        "because nothing declares them:"
+    )
+    width = max(len(c.command) for c in proposal.candidates)
+    for c in proposal.candidates:
+        print(f"  {c.command:<{width}}  {'test' if c.kind == 'tests' else 'check'}")
+    if proposal.left_out:
+        n = len(proposal.left_out)
+        print(f"  ({n} more found and not listed; `assurance audit --learn \"<the command>\"` declares any one)")
+    print(
+        "This is a guess from file names. Nothing counts until it is declared, and the file is yours to "
+        "edit or delete." if not adding else
+        "This is a guess from file names. Nothing counts until it is declared; what the file declares now "
+        "stays as it is."
+    )
+    print(f"{'Adding them changes' if adding else 'Declaring them writes'} {_show(proposal.path)}:")
+    print(_diff(proposal.path, proposal.before, proposal.after), end="")
+    why = (
+        "Dry run" if args.dry_run
+        else "This is CI" if env.get("CI", "").strip().lower() not in ("", "0", "false", "no")
+        else "--yes answers for the hook only" if args.yes
+        else "This is not an interactive terminal" if not tty()
+        else ""
+    )
+    if why:
+        again = "without --yes" if args.yes and not args.dry_run else "in a terminal"
+        print(f"{why}, so {_show(proposal.path)} was not written. Run `assurance hook install` {again} to be asked.")
+        return
+    answer = ask(f"{'Add these to' if adding else 'Declare these in'} .assurance/config.toml? [y/N] ").strip().lower()
+    if answer not in ("y", "yes"):
+        print("Not written. Nothing about these changes.")
+        return
+    try:
+        write_proposal(proposal)
+    except (ConfigError, OSError) as exc:
+        print(f"Not written: {exc}.")
+        return
+    print(f"Written: {_show(proposal.path)}. Later audits count a run of these as a test or check.")
 
 
 def _is_tty() -> bool:

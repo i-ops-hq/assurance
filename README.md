@@ -4,6 +4,8 @@
 
 **Your AI agent says it's done. Assurance tells you what it didn't check.**
 
+[<img src="https://i.ytimg.com/vi/Q2LnSK3Mo7M/maxresdefault.jpg" alt="Watch the demo: Your AI agent said it's done. Assurance checks what it skipped." width="420">](https://youtu.be/Q2LnSK3Mo7M)
+
 [![PyPI](https://img.shields.io/pypi/v/assurance?label=pypi&color=2563eb)](https://pypi.org/project/assurance/)
 [![Python](https://img.shields.io/pypi/pyversions/assurance?color=2563eb)](https://pypi.org/project/assurance/)
 [![tests](https://github.com/i-ops-hq/assurance/actions/workflows/tests.yml/badge.svg)](https://github.com/i-ops-hq/assurance/actions/workflows/tests.yml)
@@ -19,6 +21,11 @@ Coding agents finish with *"All done — tests pass."* Assurance reads what actu
 tells you, in plain sentences, what was done, what was skipped, and what it **could not verify**.
 
 No model decides any of it. Every answer is arithmetic over files and transcripts on your machine.
+
+**And it is one layer of a larger system.** I-Ops is building **Vinci**, a runtime whose goal is AI
+work that is controlled and predictable rather than merely fast. Assurance is its verification
+layer, published on its own because every claim on this page can be checked without the rest of it.
+[Where this comes from](#where-this-comes-from).
 
 ## Try it
 
@@ -109,7 +116,10 @@ $ assurance audit examples/audit/sample-session.jsonl
 Claude Code session demo-8f2 — 13 min in /home/you/my-app
 10 tool calls, 3 failed — Bash 6, Edit 2, Grep 1, Read 1
 
+DID NOT HOLD
   Looped: 3 rounds of Bash `pytest -q tests/test_invoice.py` failing the same way, with nothing new read
+
+NOT CONFIRMED
   Working tree (14:09): 2 edits since, unconfirmed
   After the last edit (14:09): whether a test or check ran is unconfirmed; 2 unclassified commands ran after it (make lint-fix, python script)
   Against the last prompt (14:00, "The invoice totals are off by a cent for EUR. Fix it in inv…"):
@@ -117,8 +127,12 @@ Claude Code session demo-8f2 — 13 min in /home/you/my-app
     pytest -q tests/test_invoice.py: did not run after the last edit to src/billing/rates.py (14:09); it last failed at 14:08, before that.
     Only what the last prompt names is checked here; whether the work does what it asks is not.
   Not classified: 2 shell commands (make lint-fix, python script), so whether they read, wrote or tested anything is unknown.
-  Also in the transcript: 1 assistant turn, 1 user turn, 1 bookkeeping record.
+  → assurance audit --learn "<the command that tests this project>"  — counts from the next session, never this one
+
+CONFIRMED
   Not read: 0 lines.
+
+  2 turns
 ```
 
 Three things "All done" left out:
@@ -137,8 +151,9 @@ Read on its own, this looks like an agent-monitoring tool, and on its own that i
 installs in a minute and answers one question without anything else from us.
 
 It is also one layer of **Vinci**, the I-Ops runtime these checks were taken out of, and which is
-the product this company is building. Vinci works out what a task needs, acquires what is missing
-under your company's own permissions, holds consequential actions for approval before they happen,
+the product this company is building. **Vinci exists so that AI work can be controlled and
+predictable**: it works out what a task needs, acquires what is missing under your company's own
+permissions, holds consequential actions for approval before they happen,
 and then checks the result against conditions written down **before** the run by code that is not
 the worker. The tools in this repository are the parts of that last step whose claims can be checked
 without the rest of it — and they feed it rather than sit beside it.
@@ -284,6 +299,7 @@ It's early, and the most useful thing you can do is run it on real work.
 - 🎯 **[It gave a wrong or misleading answer](https://github.com/i-ops-hq/assurance/issues/new?template=wrong-answer.yml)** — the most valuable report there is
 - 🐛 **[Something broke](https://github.com/i-ops-hq/assurance/issues/new?template=bug.yml)**
 - 💡 **[Support another agent, lockfile or framework](https://github.com/i-ops-hq/assurance/issues/new?template=feature.yml)**
+- 📦 **[A batch job said it succeeded and records were missing](https://i-ops.dev/assurance/)** — truncated, dropped, or quietly replaced by a retry under a new ID. That check does not exist yet, and the shape of your failure is how it gets built
 - 🤝 **Contribute** — pick a [`good first issue`](https://github.com/i-ops-hq/assurance/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) and read [CONTRIBUTING.md](CONTRIBUTING.md)
 
 If it's useful to you, a ⭐ helps other people find it.

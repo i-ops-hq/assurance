@@ -25,7 +25,7 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://i-ops.dev"
+Homepage = "https://i-ops.dev/assurance/"
 Source = "https://github.com/i-ops-hq/assurance"
 
 [project.optional-dependencies]

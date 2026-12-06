@@ -114,15 +114,41 @@ def test_what_the_transcript_cannot_say_is_said(inv: dict[str, Any]) -> None:
     assert inv["not_recorded"] and "cannot be counted" in inv["not_recorded"][0]
 
 
-def test_the_report_says_it_in_sentences(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_the_report_counts_it_and_the_sentences_live_in_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The text report counts the inventory; `inventory_lines` still writes the sentences.
+
+    This test asserted the opposite until 2026-12-04, and the reversal was deliberate: on a
+    fourteen-day session these five sentences were five of the report's sixteen body lines, at the
+    same indent as the one finding that mattered, and two of them were its longest lines at 334 and
+    264 characters. None of them is a finding. Ashwinth's call, made against two alternatives.
+
+    What must stay true is that nothing was thrown away, which is what the last assertion is for:
+    `--json` carries the whole inventory, so the line pointing a reader there is not a promise the
+    tool cannot keep. `inventory_lines` keeps its own tests above; it is still the sentence writer.
+    """
     assert main([str(_session(tmp_path))]) == 0
     out = capsys.readouterr().out
-    assert "  MCP servers: used srvA (2 calls); loaded and not used 1a59c906… (Claude Docs)" not in out  # ids are cut, titles win
-    assert "MCP servers: used srvA (2 calls); loaded and not used Claude Docs, claude-in-chrome and srvB; failed srvC; needs sign-in srvD." in out
-    assert "Skills: 2 of 3 listed used: artifact-design (1 time) and dataviz (1 time)." in out
-    assert "Agents: Explore (1 time)." in out
-    assert "Hooks: Stop (uvx assurance audit --hook) ran 2 times, 1 failed and PreToolUse:Bash (guard) ran 1 time." in out
-    assert "Commands typed: /compact (1 time)." in out
+    assert "1 of 6 MCP servers used · 2 of 3 skills · 1 agent · 2 hooks · 1 command typed" in out
+    assert "assurance audit --json for the detail behind this line." in out
+    # The sentences are gone from the text, every one of them.
+    for sentence in ("MCP servers: used srvA", "Skills: 2 of 3 listed used", "Agents: Explore",
+                     "Hooks: Stop (uvx assurance audit --hook)", "Commands typed: /compact"):
+        assert sentence not in out, sentence
+
+
+def test_json_still_carries_every_sentence_the_text_stopped_printing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The counts line says `--json` has the detail. This is the test that the claim is true."""
+    assert main([str(_session(tmp_path)), "--json"]) == 0
+    inv = json.loads(capsys.readouterr().out)["inventory"]
+    assert [s["title"] for s in inv["mcp_servers"]], "the servers themselves, not just a count"
+    assert inv["skills"]["used"] and inv["skills"]["listed"]
+    assert inv["agents"]["used"] and inv["hooks"] and inv["commands"]
+    # And the sentence writer still produces them from exactly that data.
+    assert any(line.startswith("MCP servers: used srvA") for line in inventory_lines(inv))
 
 
 def test_json_carries_it(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

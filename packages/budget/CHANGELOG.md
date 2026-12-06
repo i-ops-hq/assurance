@@ -1,3 +1,82 @@
+# 0.2.36
+
+- **`assurance audit` answers in bands.** It was sixteen sentences at one indent in no particular
+  order, and the verdict from someone who ran it on a real fourteen-day session was that he could
+  read it but not understand it, *"not even to an expert developer"*. Measured on that session:
+  eight of the sixteen lines were inventory with nothing to act on, presented identically to the
+  findings; three were the same fact from three anchors; one was good news dressed as a finding; and
+  the line that answered the question — whether a test or check ran — was fifth, in the same voice
+  as `Agents: web-fetch (1 time)`. Every line now says what it is:
+  - **DID NOT HOLD** — measured, and came out wrong: a loop, a failed check, a limit exceeded, a
+    claim with the record against it.
+  - **NOT CONFIRMED** — nothing measured it at all. The work may be perfect; nobody looked.
+  - **CONFIRMED** — checked, and holds.
+  - **NOT MEASURED** — the audit itself could not look: an untrusted config, lines it did not read.
+
+  The first two are the distinction this tool exists for, not a presentation choice. "Untested" is
+  the second, never the first.
+- **One derived next step, under NOT CONFIRMED.** `assurance audit --learn "<command>"` when
+  something went unclassified, the project's own declared command when it has one, and **nothing at
+  all** when there is nothing true to say — advice that is wrong once is worth less than none. It
+  also states that `--learn` counts from the next session, because it deliberately does not count
+  for the session that ran it.
+- **The inventory is a counts line, and `--json` carries all of it.** `MCP servers:`, `Skills:`,
+  `Agents:`, `Hooks:`, `Commands typed:` and the turn census were five of those sixteen lines and
+  held the report's two longest, at 334 and 264 characters. None of them is a finding. The pointer
+  to `--json` is printed only when the line actually stands in for something.
+- **One finding no longer takes over a long report.** On that session the refused list was 1,800
+  characters — 57% of the whole audit — because it named 26 calls in full. It is capped the way the
+  unclassified breakdown already was: most refused first, three named, the rest counted, everything
+  still in `--json` under `refused_calls`. A near-duplicate `.assurance/config.toml` sentence no
+  longer prints beside the one that says what the change cost.
+- Each band is decided from the report's data where the line is **built**, never matched out of the
+  finished sentence. `_not_read_line` returns `Not read: 0 lines.` and `Not read: 8127 lines` from
+  one function and they mean opposites; `repeated_work_lines` refuses to say "none was found"
+  because it reports a tally of what it could settle, so a zero with candidates it could not settle
+  beside it is NOT CONFIRMED rather than confirmation.
+
+# 0.2.35
+
+- **A first install on a real repository proposes only that repository's checks.** 0.2.34's detector
+  was written against fabricated test trees and tried on a real one an hour after it shipped, where
+  two of its four proposals were wrong: a one-off release verifier for a version five releases back,
+  and a step inside a CI run. Declaring either makes the audit treat it as a command the project must
+  pass, so it reports it as never having run, which is the recognition failure this detector exists to
+  fix pointing the other way. Two rules now leave them out, both reading the name and the permission
+  bits only, as before: **a word of nothing but digits ties a file to one occasion** (a version in
+  `verify_release_0_1_40.py`, a date in `check-2026-11-30.sh`), and **`ci` marks a check only as the
+  last word** -- `local-ci.sh` runs the checks, `ci-fetch-engine.sh` is one step of a run. Names like
+  `check-v2-api.sh` and `verify_release.py` are still proposed: `v2` is the thing's name, not an
+  occasion.
+- **Adding to a `checks` list already written one entry to a line keeps that shape.** It used to
+  append after the opening `[`, leaving a long first line ending in a space above entries still one
+  to a line. Valid TOML and nothing was lost, but this is a file the tool tells you is yours to edit.
+  The fix is in `with_audit_entry`, so `assurance audit --learn` writes the same way.
+
+# 0.2.34
+
+- **`hook install` now proposes the project's own check commands, and a person declares them.** The
+  audit scored `./check-worker.sh` and `python3 scripts/squiggles.py` as *"no test or check of the
+  project ran"*, because discovery read `package.json`, `Makefile`, `justfile`, `composer.json` and
+  `deno.json` and nothing else. The level that suffered most was the severe one: `stop and check`
+  fires on a commit or a push, which is exactly when somebody runs the full check script. The
+  instruction to write a `.assurance/config.toml` has shipped for weeks and was followed by nobody,
+  this repository included, so the default had to produce the right answer instead of the notice
+  asking more loudly.
+- **The proposal is read from the filesystem, never from a transcript.** `project_checks.detect`
+  looks at names and permission bits only: it opens no file, and it never learns a command from one
+  it watched the agent run. A tool that counted that would let the worker declare its own test,
+  which is the completion principle inverted. `hook install` prints the exact file it would write,
+  writes only on an interactive yes, and adds to an existing `[audit]` rather than replacing it.
+- The report names a missing declaration only where `hook install` would have offered one, so it
+  never asks for something the tool cannot help you write.
+- Measured rather than assumed, and the sample is worth stating: re-scoring **one machine's** last
+  30 days — 52 findings, same transcripts, same scoring code — the share of findings followed goes
+  from 22 to 34 once the project's checks are declared, and `stop and check` from 8 of 25 to 19 of
+  25. A control passing a declaration with no commands in it changes no outcome, so the difference
+  is the declared strings. One developer's transcripts are not a general rate, and this is not
+  offered as one.
+
 # 0.2.33
 
 - **The first run introduces the tool instead of printing a usage string.** `assurance` with no

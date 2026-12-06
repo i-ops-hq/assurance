@@ -272,31 +272,14 @@ def learn_command(project: Path, command: str, kind: str) -> tuple[Path, str, bo
     The text is edited rather than re-serialised, because the file is the person's: re-emitting a
     parsed table would silently delete their comments and reorder their keys.
     """
-    import json as _json
-    import re as _re
-
     path = Path(project).expanduser() / ".assurance" / "config.toml"
-    entry = _json.dumps(command)  # a TOML basic string, quoting and escapes included
     before = path.read_text(encoding="utf-8") if path.is_file() else ""
 
     existing = _read_audit_table(path).get(kind, ()) if path.is_file() else ()
     if command in existing:
         return path, kind, True
 
-    if not _re.search(r"^\s*\[audit\]\s*$", before, _re.M):
-        text = before + ("\n" if before and not before.endswith("\n") else "") + f"\n[audit]\n{kind} = [{entry}]\n"
-    else:
-        start = _re.search(r"^\s*\[audit\]\s*$", before, _re.M)
-        assert start is not None
-        rest = before[start.end() :]
-        nxt = _re.search(r"^\s*\[", rest, _re.M)
-        section = rest[: nxt.start()] if nxt else rest
-        key_at = _re.search(rf"^\s*{kind}\s*=\s*\[", section, _re.M)
-        if key_at is None:
-            text = before[: start.end()] + f"\n{kind} = [{entry}]" + rest
-        else:
-            cut = start.end() + key_at.end()
-            text = before[:cut] + entry + (", " if section[key_at.end():].lstrip()[:1] != "]" else "") + before[cut:]
+    text = with_audit_entry(before, command, kind)
 
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -315,6 +298,40 @@ def learn_command(project: Path, command: str, kind: str) -> tuple[Path, str, bo
             f"could not record {command!r} under [audit] {kind} in {path}: the file was left as it was"
         )
     return path, kind, False
+
+
+def with_audit_entry(before: str, command: str, kind: str) -> str:
+    """The config text `before` with `command` added to `[audit] kind`, first in the list.
+
+    The text is edited rather than re-serialised, so the person's comments, key order and other
+    tables stay exactly as they were; `learn_command` writes it, and `assurance hook install` shows
+    it before asking."""
+    import json as _json
+    import re as _re
+
+    entry = _json.dumps(command)  # a TOML basic string, quoting and escapes included
+    if not _re.search(r"^\s*\[audit\]\s*$", before, _re.M):
+        return before + ("\n" if before and not before.endswith("\n") else "") + f"\n[audit]\n{kind} = [{entry}]\n"
+    start = _re.search(r"^\s*\[audit\]\s*$", before, _re.M)
+    assert start is not None
+    rest = before[start.end() :]
+    nxt = _re.search(r"^\s*\[", rest, _re.M)
+    section = rest[: nxt.start()] if nxt else rest
+    key_at = _re.search(rf"^\s*{kind}\s*=\s*\[", section, _re.M)
+    if key_at is None:
+        return before[: start.end()] + f"\n{kind} = [{entry}]" + rest
+    tail = section[key_at.end():]  # the list, from just past its `[`
+    # A list already written one entry to a line gets the new one on a line of its own, in the
+    # indentation the file is already using. Appending after the `[` instead was valid TOML and lost
+    # nothing, and left a person's own file with a long first line ending in a space and the rest
+    # still one to a line: found by running `hook install` on a real repository, 2026-12-02.
+    gap = _re.match(r"[ \t]*(\r?\n)([ \t]*)", tail)
+    if gap is not None:
+        cut = start.end() + key_at.end() + gap.start(1)
+        return before[:cut] + gap.group(1) + (gap.group(2) or "  ") + entry + "," + before[cut:]
+    cut = start.end() + key_at.end()
+    return before[:cut] + entry + (", " if tail.lstrip()[:1] != "]" else "") + before[cut:]
+
 
 def _user_config_path() -> Path:
     if sys.platform == "win32":
