@@ -65,6 +65,6 @@ your system. It produces evidence about one agent session, which your own proced
 Tested: [`test_pharma_the_same_session_produces_a_byte_identical_record`][t] and the scenarios beside
 it. Every claim on this page has one.
 
-[t]: ../../packages/budget/tests/test_use_case_scenarios.py
+[t]: ../../packages/budget/assurance_budget/cases/test_use_case_scenarios.py
 
 [All use cases](README.md) · [Back to the README](../../README.md)

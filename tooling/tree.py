@@ -122,9 +122,17 @@ def suite_paths() -> list[str]:
     returns was equal to the hand-written one when it replaced it, so nothing about what CI runs
     changed — only whether it stays true.
     """
-    return [
-        f"packages/{d.name}/tests" for d in dependency_order() if (d / "tests").is_dir()
-    ]
+    paths: list[str] = []
+    for d in dependency_order():
+        if (d / "tests").is_dir():
+            paths.append(f"packages/{d.name}/tests")
+        # A package may also ship cases inside itself. `assurance_budget/cases` holds the use-case
+        # claims, which travel in the wheel so a reviewer can run them without cloning anything --
+        # and they are derived here for the same reason everything else is: a suite that CI stops
+        # collecting still reports green, and nothing says so.
+        if (d / f"assurance_{d.name}" / "cases").is_dir():
+            paths.append(f"packages/{d.name}/assurance_{d.name}/cases")
+    return paths
 
 
 def source_packages() -> list[str]:

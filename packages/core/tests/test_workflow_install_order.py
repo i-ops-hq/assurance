@@ -101,7 +101,23 @@ def test_the_derived_lists_are_real() -> None:
 
     assert paths, "no test directories derived, so CI would run pytest with no targets at all"
     assert sources, "no source packages derived, so the mypy loop would check nothing and pass"
-    assert len(paths) == sum(1 for d in packages.values() if (d / "tests").is_dir()), paths
+    assert len(paths) == sum(
+        1 for d in packages.values() if (d / "tests").is_dir()
+    ) + sum(
+        1 for d in packages.values() if (d / f"assurance_{d.name}" / "cases").is_dir()
+    ), paths
+    # Cases that ship inside a package are collected by CI from where they travel, and this is
+    # derived rather than listed for the reason the whole file exists. `assert shipped` is the half
+    # that matters: if the cases move or are deleted, the loop below has nothing to check and would
+    # pass over an empty list, which is the failure that looks exactly like success.
+    shipped = [
+        f"packages/{d.name}/assurance_{d.name}/cases"
+        for d in packages.values()
+        if (d / f"assurance_{d.name}" / "cases").is_dir()
+    ]
+    assert shipped, "no package ships cases any more, and two of them did"
+    missing = [s for s in shipped if s not in paths]
+    assert not missing, f"shipped cases that CI would not collect: {missing}"
     assert len(sources) == sum(
         1 for d in packages.values() if (d / f"assurance_{d.name}").is_dir()
     ), sources
