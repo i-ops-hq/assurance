@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from assurance_budget import console, hook_setup, session_cli
+from assurance_budget import console, hook_setup, session_cli, wizard
 from assurance_budget.hook_setup import hook_command, is_ours
 from assurance_budget.sessions import (
     _POSIX,
@@ -226,6 +226,125 @@ def test_a_character_the_console_cannot_encode_is_replaced_not_fatal(monkeypatch
     print("✖ ℹ 名前")  # none of these are in cp1252
     narrow.flush()
 
+
+# --- an escape the console prints instead of acting on ---------------------------------------------
+
+
+class _Console(io.TextIOWrapper):
+    """A stream that claims to be a terminal, at a chosen encoding."""
+
+    def __init__(self, encoding: str = "utf-8", *, tty: bool = True) -> None:
+        super().__init__(io.BytesIO(), encoding=encoding)
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        return self._tty
+
+
+def test_encodability_cannot_answer_whether_an_escape_is_interpreted() -> None:
+    """The two questions this module answers are different, and conflating them is the bug.
+
+    `glyphs_for` is right that a cp437 console cannot carry `·`, and it would be just as right that
+    the same console *can* carry every character of `\x1b[K`, because they are seven ASCII ones.
+    Encodability therefore says yes to an escape on exactly the console that will print it. If this
+    test ever fails it is because an escape stopped being ASCII, and the reasoning above needs
+    rewriting rather than the assertion.
+    """
+    narrow = _Console("cp437")
+    assert wizard.glyphs_for(narrow) is wizard.PLAIN, "cp437 should already fail the encoding test"
+    "\r\x1b[K".encode("cp437")  # and yet the escape encodes cleanly, which is the whole point
+    assert console.escapes_are_interpreted(narrow, platform="win32", enable=lambda _: False) is False
+
+
+def test_a_windows_console_is_asked_rather_than_assumed() -> None:
+    """Both answers, from the same stream, so neither is a property of the fixture."""
+    at_a_terminal = _Console()
+    assert console.escapes_are_interpreted(at_a_terminal, platform="win32", enable=lambda _: True) is True
+    assert console.escapes_are_interpreted(at_a_terminal, platform="win32", enable=lambda _: False) is False
+    assert console.escapes_are_interpreted(at_a_terminal, platform="linux") is True, "no asking needed off Windows"
+
+
+def test_a_redirected_stream_is_never_sent_an_escape() -> None:
+    """`> out.txt` wants the text. A file full of `\x1b[K` is the same defect written to disk, and
+    the Windows enabler is not even consulted -- asserted by an `enable` that would fail the test
+    if it ran.
+    """
+    def refuse(_: object) -> bool:
+        raise AssertionError("a redirected stream must not be asked to enable anything")
+
+    assert console.escapes_are_interpreted(_Console(tty=False), platform="win32", enable=refuse) is False
+
+
+def test_the_wizard_declines_a_console_that_would_print_its_escapes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The one veto, and its counterfactual.
+
+    `_render_options` cannot degrade: in-place redraw *is* `\r\x1b[K`, so a console that prints it
+    has no arrow-key menu available at all and the wizard has to stand down. The second assertion
+    is the counterfactual -- same argv, same streams, same environment, and the only thing that
+    differs is the console's answer -- because without it this would pass on a wizard that never
+    runs for some other reason entirely.
+    """
+    at_a_terminal = _Console()
+    kwargs = {"stdin": at_a_terminal, "stdout": at_a_terminal, "env": {}}
+    assert wizard.wants_a_wizard([], platform="win32", **kwargs) is False
+    monkeypatch.setattr(wizard, "escapes_are_interpreted", lambda *a, **k: True)
+    assert wizard.wants_a_wizard([], platform="win32", **kwargs) is True
+
+
+def test_colour_is_off_on_a_terminal_that_prints_the_colour_code() -> None:
+    at_a_terminal = _Console()
+    assert wizard.style_for(at_a_terminal, {}, platform="win32").on is False
+    assert wizard.style_for(at_a_terminal, {}, platform="linux").on is True
+    assert wizard.style_for(at_a_terminal, {"NO_COLOR": "1"}, platform="linux").on is False
+
+
+def _escape_literals(tree: ast.Module) -> bool:
+    """Whether this module writes an ANSI escape, as opposed to writing *about* one.
+
+    The distinction is load-bearing and a text search cannot make it: `console.py` explains the
+    whole problem in prose and emits nothing, so grepping for the sequence names all six vendored
+    copies and reads as six unprotected modules. A docstring is documentation; any other string
+    literal carrying `ESC [` is output.
+    """
+    docstrings = set()
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+            if isinstance(body[0].value.value, str):
+                docstrings.add(id(body[0].value))
+    return any(
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and "\x1b[" in node.value
+        and id(node) not in docstrings
+        for node in ast.walk(tree)
+    )
+
+
+def test_the_wizard_is_the_only_module_that_writes_an_escape() -> None:
+    """What makes one veto sufficient, and the only reason the paragraph in `wants_a_wizard` is true.
+
+    A second module printing `ESC [` would be unprotected, because nothing else in the monorepo
+    consults `escapes_are_interpreted` and an escape written anywhere else reaches a `cmd.exe`
+    window directly. Discovery rather than a list: a new module joins this check by existing, and
+    the failure arrives on the addition, pointing whoever made it at the veto they also need.
+    """
+    scanned, emitters = 0, []
+    for module in sorted(PACKAGES.glob("*/assurance_*/**/*.py")):
+        if "build" in module.parts:
+            continue  # a stale wheel-build tree, not shipped source
+        scanned += 1
+        if _escape_literals(ast.parse(module.read_text(encoding="utf-8"))):
+            emitters.append(str(module.relative_to(PACKAGES)))
+    assert scanned >= 90, f"the search found {scanned} modules, so it is no longer finding them"
+    assert emitters == ["budget/assurance_budget/wizard.py"], (
+        "a module outside the wizard writes an ANSI escape. Either route it through "
+        f"console.escapes_are_interpreted, or add it here with the reason it is safe: {emitters}"
+    )
 
 def _entry_points() -> list[Path]:
     """Every module in the monorepo defining a top-level `main()` — found, never listed."""

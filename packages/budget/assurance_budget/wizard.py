@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from assurance_budget import hook_setup
-from assurance_budget.console import survive_narrow_consoles
+from assurance_budget.console import escapes_are_interpreted, survive_narrow_consoles
 
 #: What a keypress is reduced to. Anything else is ignored rather than guessed at.
 UP = "up"
@@ -126,12 +126,17 @@ class Style:
         return self._wrap("31", text)
 
 
-def style_for(stream: TextIO, env: Mapping[str, str]) -> Style:
-    """Colour off for `NO_COLOR`, for `TERM=dumb`, and whenever the stream is not a terminal."""
+def style_for(stream: TextIO, env: Mapping[str, str], *, platform: str | None = None) -> Style:
+    """Colour off for `NO_COLOR`, for `TERM=dumb`, and whenever an escape would be printed.
+
+    That last clause used to be `isatty`, which is necessary and is not sufficient. A `cmd.exe`
+    window is a terminal by every test Python can make, and it renders `\x1b[36m` as four visible
+    characters rather than turning anything cyan, because virtual-terminal processing is off until
+    somebody asks for it. `escapes_are_interpreted` asks.
+    """
     if env.get("NO_COLOR") or env.get("TERM", "") == "dumb":
         return Style(False)
-    isatty = getattr(stream, "isatty", None)
-    return Style(bool(isatty()) if callable(isatty) else False)
+    return Style(escapes_are_interpreted(stream, platform=platform))
 
 
 # --- when the wizard runs --------------------------------------------------------------------------
@@ -143,6 +148,7 @@ def wants_a_wizard(
     stdin: TextIO | None = None,
     stdout: TextIO | None = None,
     env: Mapping[str, str] | None = None,
+    platform: str | None = None,
 ) -> bool:
     """True only for a bare invocation by a person at a terminal.
 
@@ -152,6 +158,14 @@ def wants_a_wizard(
 
     Every clause is a veto, and the default path delegates the terminal question to
     `hook_setup._is_tty()` rather than growing a second copy of it.
+
+    The last veto is why this is the only place that has to decide. `_render_options` redraws in
+    place, which it can only do with `\r\x1b[K`, and that is not a colour -- `NO_COLOR` must not
+    switch it off, because without it a shorter option leaves the tail of the longer one behind. So
+    there is no degraded arrow-key menu to fall back to: a console that prints escapes instead of
+    acting on them cannot have this control at all, and the honest answer is to decline the wizard
+    and leave the caller's ordinary behaviour, which is what `None` from `_wizard_if_wanted` means.
+    `test_the_wizard_is_the_only_module_that_writes_an_escape` is what keeps one veto sufficient.
     """
     environ = os.environ if env is None else env
     if list(argv):
@@ -166,6 +180,7 @@ def wants_a_wizard(
         and not environ.get("CI")
         and environ.get("TERM", "") != "dumb"
         and not environ.get("IOPS_NO_WIZARD")
+        and escapes_are_interpreted(stdout or sys.stdout, platform=platform)
     )
 
 
