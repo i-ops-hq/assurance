@@ -170,7 +170,7 @@ not a check.** Everything on this page is a claim you can run.
 | Installed from the Claude plugin directory, 90 days | **1,009** times, by **911** accounts |
 | Uninstalls · failed installs · command errors | **0** · **0** · **0** |
 | Load errors | **0**, across 236,823 loads |
-| Downloaded from PyPI, mirrors excluded, all time | **52,331** |
+| Downloaded from PyPI, mirrors excluded, all time | **59,008** |
 
 An install is a decision somebody made once. A load is the plugin being read into a session, which
 happens every session a user starts — so one person generates thousands of them over a quarter. The
@@ -178,9 +178,10 @@ adoption figure is the first row; the last row of zeros is a reliability figure 
 recorded.
 
 <sub>Plugin figures from the Claude plugin directory, read 2026-11-30 and complete through 2026-11-28.
-Downloads from [pypistats](https://pypistats.org/packages/assurance), complete through 2026-11-29;
-the family's first upload was 2026-08-29. This tool has no server, no account and no telemetry of
-its own, so these are the only numbers that exist.</sub>
+Downloads from [pypistats](https://pypistats.org/packages/assurance), complete through 2026-12-04;
+`assurance` was first uploaded 2026-09-24, so "all time" is that whole period. The first package of
+the family went up 2026-08-29, and this row does not cover those earlier weeks. This tool has no
+server, no account and no telemetry of its own, so these are the only numbers that exist.</sub>
 
 ## Commands
 
