@@ -1,3 +1,26 @@
+# 0.2.37
+
+- **The first-run wizard stands down on a console that would print its escapes instead of acting on
+  them.** `cmd.exe` is a terminal by every test Python can make, and with virtual-terminal
+  processing off it renders `\x1b[36m` as four visible characters rather than turning anything
+  cyan. The arrow-key menu cannot degrade around that: redrawing an option in place *is*
+  `\r\x1b[K`, and that is not a colour, so `NO_COLOR` must not switch it off -- without it a
+  shorter option leaves the tail of the longer one on screen. So there is no plainer menu to fall
+  back to, and the honest answer is to decline the wizard and leave the command's ordinary
+  behaviour. Colour follows the same gate.
+- **Checked where it actually bites, which is a redirected stream.** `uvx assurance > out.txt` on
+  Windows encodes through the locale code page rather than UTF-8, and that is also the one case
+  where the escape question has a different answer from a console's. Five entry points are now
+  spawned as real processes with both streams piped and the narrow encoding forced, asserting no
+  escape reaches the pipe, no `UnicodeEncodeError`, and that the first line is byte-exact.
+  `assurance-mcp` is excluded on purpose: its stdout carries JSON-RPC, where replacing a byte
+  corrupts a message silently.
+- **`hook install` run from your home directory no longer prints a backup that misdescribes
+  itself.** From `~`, the `project` scope resolves to `.claude/settings.json` underneath it, which
+  is the `user` file -- so one file was planned twice, and the second write copied aside what the
+  first had already changed and presented that copy as "the file as it was", a state the file was
+  never in. One entry per file now.
+
 # 0.2.36
 
 - **`assurance audit` answers in bands.** It was sixteen sentences at one indent in no particular
