@@ -431,8 +431,8 @@ def _change(
         return EXIT_UNREADABLE
 
     # Two scopes can name one file: run from your home directory and `project` is `.claude/settings.json`
-    # under it, which is the `user` file. Planned twice, the second write copies aside what the first
-    # one already changed and prints that copy as "the file as it was" — a state the file was never in.
+    # under it, which is the `user` file. With one entry per scope, the second write copies aside what
+    # the first already changed and prints that copy as "the file as it was" — a state it was never in.
     seen: set[Path] = set()
     one_plan_per_file: list[tuple[str, Path, str | None, str, bool]] = []
     for plan in plans:
