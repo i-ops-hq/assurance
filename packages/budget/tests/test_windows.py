@@ -339,7 +339,10 @@ def test_the_wizard_is_the_only_module_that_writes_an_escape() -> None:
             continue  # a stale wheel-build tree, not shipped source
         scanned += 1
         if _escape_literals(ast.parse(module.read_text(encoding="utf-8"))):
-            emitters.append(str(module.relative_to(PACKAGES)))
+            # `as_posix`, not `str`: on Windows `str` renders the separator as a backslash and the
+            # comparison below fails against a literal nobody would write per platform. The check is
+            # about which module writes an escape, never about how the host spells a path.
+            emitters.append(module.relative_to(PACKAGES).as_posix())
     assert scanned >= 90, f"the search found {scanned} modules, so it is no longer finding them"
     assert emitters == ["budget/assurance_budget/wizard.py"], (
         "a module outside the wizard writes an ANSI escape. Either route it through "
