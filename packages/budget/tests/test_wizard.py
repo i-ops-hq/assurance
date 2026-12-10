@@ -82,7 +82,16 @@ def _tree(root: Path) -> list[tuple[str, bytes]]:
 
 
 def test_a_bare_invocation_at_a_terminal_wants_the_wizard() -> None:
-    assert wizard.wants_a_wizard([], stdin=_Tty(), stdout=_Tty(), env={"TERM": "xterm"})
+    """`platform` is pinned, because a fake terminal cannot answer the Windows question.
+
+    `_Tty` has no real file descriptor, so on a Windows runner `escapes_are_interpreted` asks
+    conhost about a handle that does not exist, gets no for the right reason, and this reads as the
+    wizard being broken. The Windows branch of the same gate is checked with the console injected,
+    in `test_windows.py::test_the_wizard_declines_a_console_that_would_print_its_escapes`.
+    """
+    assert wizard.wants_a_wizard(
+        [], stdin=_Tty(), stdout=_Tty(), env={"TERM": "xterm"}, platform="linux"
+    )
 
 
 def test_ci_does_not_prompt_even_with_both_streams_a_terminal() -> None:
@@ -261,8 +270,18 @@ class _Narrow(io.StringIO):
         return True
 
 
-def test_a_narrow_console_gets_the_ascii_wordmark_and_does_not_raise(tmp_path: Path) -> None:
-    """Spec case 5. A mojibake wordmark is worse than no wordmark."""
+def test_a_narrow_console_gets_the_ascii_wordmark_and_does_not_raise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec case 5. A mojibake wordmark is worse than no wordmark.
+
+    The gate is patched rather than the platform pinned, because `run` takes no `platform` and the
+    guard assertion below has to describe what `run` actually does. Pinning only the guard would
+    assert colour is on while `run` quietly printed it off -- on Windows, where `_Narrow` has no
+    console handle to grant virtual-terminal processing. What this test is about is the *encoding*
+    gate; the escape gate is checked on its own in `test_windows.py`.
+    """
+    monkeypatch.setattr(wizard, "escapes_are_interpreted", lambda *a, **k: True)
     out = _Narrow()
     assert wizard.glyphs_for(out) is wizard.PLAIN
     env = _sandbox(tmp_path)
@@ -453,4 +472,5 @@ def test_colour_is_off_when_not_a_terminal() -> None:
 
 
 def test_colour_is_on_at_a_plain_terminal() -> None:
-    assert wizard.style_for(_Tty(), {"TERM": "xterm"}).on
+    """Pinned to a platform for the reason given above; the win32 side is in `test_windows.py`."""
+    assert wizard.style_for(_Tty(), {"TERM": "xterm"}, platform="linux").on

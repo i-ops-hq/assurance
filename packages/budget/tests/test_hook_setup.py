@@ -28,10 +28,11 @@ def _run(
     which: dict[str, str] | None = None,
     platform: str = "darwin",
     run: Callable[[Sequence[str]], int] | None = None,
+    config_dir: Path | None = None,
 ) -> int:
     # Backups go under XDG_STATE_HOME, or LOCALAPPDATA on Windows: both point into the test's folder.
     env = {
-        "CLAUDE_CONFIG_DIR": str(tmp_path / "claude"),
+        "CLAUDE_CONFIG_DIR": str(config_dir if config_dir is not None else tmp_path / "claude"),
         "XDG_STATE_HOME": str(tmp_path / "state"),
         "LOCALAPPDATA": str(tmp_path / "state"),
     }
@@ -57,6 +58,11 @@ def _write(path: Path, data: object) -> str:
     text = json.dumps(data, indent=2) + "\n"
     path.write_text(text, encoding="utf-8")
     return text
+
+
+def _stop_entries(path: Path) -> list[dict[str, object]]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return [h for g in data.get("hooks", {}).get("Stop", []) for h in g["hooks"]]
 
 
 def _stop_commands(path: Path) -> list[str]:
@@ -192,6 +198,33 @@ def test_remove_finds_it_in_every_scope_by_default(tmp_path: Path) -> None:
     assert _run(tmp_path, ["remove", "--yes"]) == 0
     assert not _user_file(tmp_path).exists()
     assert not (tmp_path / "project" / ".claude" / "settings.json").exists()
+
+
+def test_two_scopes_that_name_one_file_are_one_plan(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Run from your home directory and `project` names the same file as `user`.
+
+    Planned twice, the second write copies aside what the first one already changed and prints that
+    copy under "The file as it was" — which describes a state the file was never in. One file, one
+    backup, and the backup holds the hook that was taken out.
+    """
+    home = tmp_path / "project"
+    settings = home / ".claude" / "settings.json"
+    _write(settings, OTHER_TOOLS)
+    config = home / ".claude"
+    assert _run(tmp_path, ["install", "--yes"], config_dir=config) == 0
+    backups = tmp_path / "state" / "assurance" / "backups"
+    for stale in backups.iterdir():
+        stale.unlink()
+    capsys.readouterr()
+
+    assert _run(tmp_path, ["remove", "--yes"], config_dir=config) == 0
+    kept = sorted(backups.iterdir())
+    scopes = [b.name.split("-", 2)[2] for b in kept]
+    assert scopes == ["user-settings.json"], f"one file was backed up under {scopes}"
+    assert any(is_ours(entry) for entry in _stop_entries(kept[0])), (
+        f"{kept[0].name} is printed as the file as it was, and the hook is not in it"
+    )
+    assert capsys.readouterr().out.count("The file as it was") == 1
 
 
 def test_remove_when_nothing_is_installed_changes_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -430,6 +430,19 @@ def _change(
         print(f"assurance hook: {exc}. Nothing was changed.", file=sys.stderr)
         return EXIT_UNREADABLE
 
+    # Two scopes can name one file: run from your home directory and `project` is `.claude/settings.json`
+    # under it, which is the `user` file. With one entry per scope, the second write copies aside what
+    # the first already changed and prints that copy as "the file as it was" — a state it was never in.
+    seen: set[Path] = set()
+    one_plan_per_file: list[tuple[str, Path, str | None, str, bool]] = []
+    for plan in plans:
+        resolved = plan[1].resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        one_plan_per_file.append(plan)
+    plans = one_plan_per_file
+
     if not plans:
         where = _show(settings_path(args.scope, here, environ)) if args.scope else "any Claude Code settings file"
         print(f"No assurance hook in {where}. Nothing to remove.")

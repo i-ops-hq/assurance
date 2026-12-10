@@ -1042,7 +1042,15 @@ def test_no_args_prints_start_here(capsys, monkeypatch) -> None:
 
 
 def test_a_bare_invocation_at_a_terminal_opens_the_wizard(capsys, monkeypatch) -> None:
-    """The other side of the gate: a person typing `assurance` gets the wizard, not a help dump."""
+    """The other side of the gate: a person typing `assurance` gets the wizard, not a help dump.
+
+    Two fakes, because the gate asks two questions. `_is_tty` answers whether a person is there.
+    `escapes_are_interpreted` answers whether the console will act on the escapes the selection
+    control redraws with, and it reads the real `sys.stdout`, which pytest has replaced with a
+    capture buffer that is not a terminal — so without the second fake this test would assert the
+    help dump no matter what the gate did. Pinning `sys.stdout` to a terminal-like object instead
+    would take `capsys` away, and the last line of this test needs it.
+    """
     pytest.importorskip("assurance_budget")
     from assurance_budget import hook_setup, wizard
 
@@ -1050,6 +1058,7 @@ def test_a_bare_invocation_at_a_terminal_opens_the_wizard(capsys, monkeypatch) -
     monkeypatch.delenv("IOPS_NO_WIZARD", raising=False)
     monkeypatch.setenv("TERM", "xterm")
     monkeypatch.setattr(hook_setup, "_is_tty", lambda: True)
+    monkeypatch.setattr(wizard, "escapes_are_interpreted", lambda *a, **k: True)
     # `**kwargs` rather than a bare lambda: this module passes the first-run menu to `run`, and a
     # stub that refuses it tests the stub's signature instead of the gate.
     seen: dict[str, object] = {}
