@@ -1,3 +1,21 @@
+# 0.1.46
+
+- **Pins the batch above:** budget 0.2.37, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.
+- The release exists for one fix, and it is a Windows one: **the first-run wizard declines a console
+  that would print its escapes rather than act on them**, which `cmd.exe` does by default. A menu
+  that redraws in place cannot degrade, so standing down is the only honest option. Found by running
+  the shipped command on a real Windows laptop rather than reasoning about it, and the redirected
+  case -- `uvx assurance > out.txt`, where the locale code page genuinely does apply -- is now
+  covered by spawning the five entry points as processes with their streams piped.
+- Also carried: **`hook install` from your home directory no longer prints a backup that
+  misdescribes itself** -- two scopes naming one file were planned twice, so the second write copied
+  aside what the first had already changed and called that copy "the file as it was".
+- Five packages are deliberately NOT in this batch. cli, mcp, authority, deps and reach gained only
+  the new console helper, which none of them calls. cli also carries the shipped use-case scenarios,
+  which no user is waiting on, and releasing it would make `assurance-mcp`'s floor stale and drag a
+  second package in behind it -- two more releases, and every PyPI mirror re-fetching every file of
+  both, for no change anyone would notice. It travels with the next batch.
+
 # 0.1.45
 
 - **Pins the batch above:** budget 0.2.36, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.
