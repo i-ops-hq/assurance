@@ -1,3 +1,16 @@
+# 0.2.38
+
+- **Quoting "tests pass" is no longer read as claiming it.** The Stop hook told an agent "Your last
+  message says the tests pass" over a reply listing sentences it had taken out of a draft, one of them
+  "Tests passed four minutes before the final edit". Words inside double quotes or backticks on one
+  line are now treated as reported, not said. `--fail-on-claim` and `audit --json` follow the same
+  rule. An edit that nothing tested is still reported.
+- Measured on 12,252 real replies from one machine: 362 flagged lines became 300. All 62 that dropped
+  out were read by hand, and none was an agent claiming its own tests passed.
+- **What this does not fix.** An unquoted mention, such as "when Claude says the tests pass", can still
+  be read as a claim, and a real claim written entirely inside quotes is now missed. Blockquotes still
+  count, because some of the real claims in that set were in one.
+
 # 0.2.37
 
 - **The first-run wizard stands down on a console that would print its escapes instead of acting on
