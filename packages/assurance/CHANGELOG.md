@@ -1,3 +1,12 @@
+# 0.1.47
+
+- **Pins the batch above:** budget 0.2.38, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.
+- One fix, released now because the hook shows it to people: **an agent that quotes "tests pass" is no
+  longer told it claimed its tests pass.** A false accusation is the quickest way to teach someone to
+  ignore the hook.
+- The redirected output added to the checks in 0.1.46 has since been run on a real Windows laptop, in
+  `cmd.exe` with cp1252. Six commands wrote complete files, with no crash and no menu codes in them.
+
 # 0.1.46
 
 - **Pins the batch above:** budget 0.2.37, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.
