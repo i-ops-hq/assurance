@@ -404,7 +404,7 @@ def stop_notice(session: Session, declared: Declared | None = None, *, set_aside
     if len(paths) < len(now):
         findings.append(_Finding(
             now[-1][0],
-            f"this turn changed {LIMITS_FILE}, so what it declares under [audit] is not used for this session",
+            f"this turn changed {LIMITS_FILE}, and what it changed under [audit] is not used for this session",
             _ASK_CONFIG,
         ))
     about_code = False  # whether a finding is about the last edit, rather than a path or a setting
@@ -874,7 +874,7 @@ def _protected_phrase(changes: list[tuple[int, str]], rules: Declared, cwd: str)
             listed.append(path)
     parts = [f"{_listed(paths)}, which {source} lists under must_not_touch" for source, paths in by_source.items()]
     if config:
-        parts.append(f"{LIMITS_FILE}, whose [audit] declarations are not used for this session")
+        parts.append(f"{LIMITS_FILE}, whose changes under [audit] are not used for this session")
     return " and ".join(parts)
 
 

@@ -158,11 +158,25 @@ def test_the_cli_records_it_and_says_the_session_gains_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "a-session")
     assert main(["--learn", "python scripts/check.py"]) == 0
     said = capsys.readouterr().out
     assert "Recorded python scripts/check.py under [audit] checks" in said
     # Said plainly rather than left to be discovered as a bug report.
-    assert "does not use it" in said and "The next one will." in said
+    assert "This session made that change, so its own audit does not count it." in said
+
+
+def test_run_by_a_person_it_takes_several_and_is_not_told_to_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No session ran it, so no session is kept from using it, and saying so would be wrong."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    assert main(["--learn", "./check-site.sh", "--learn", "make verify"]) == 0
+    said = capsys.readouterr().out
+    assert said.count("Recorded ") == 2 and "does not count it" not in said
+    declared, _sources, _notes = load_declared(tmp_path)
+    assert set(declared.checks + declared.tests) == {"./check-site.sh", "make verify"}
 
 
 # --- the notice, as lines --------------------------------------------------------------------------

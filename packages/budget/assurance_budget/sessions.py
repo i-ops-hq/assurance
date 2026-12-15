@@ -594,6 +594,12 @@ class ToolCall:
     after: str | None = None
     """For an Edit or Write: the file as it was left; None when the transcript does not say."""
     """The line of the transcript that made the call, counted from the first line read."""
+    wrote: tuple[str, ...] = ()
+    """For a shell command: the repository files that changed while it ran (`bashEditDiff`), whether it
+    changed them or something else did at the same moment. Never evidence by itself. Empty when it was
+    not recorded, which says nothing."""
+    created: tuple[str, ...] = ()
+    """Those of `wrote` that were not there before."""
     exit_known: bool | None = None
     """Whether `error` is the command's exit status. None leaves it to the tool: Bash's is, the
     PowerShell tool's is not known to be. A run record says so itself, per command."""
@@ -945,11 +951,12 @@ def transcript_changed_limits_file(path: Path, cwd: str) -> bool:
     """`changed_limits_file` over a whole transcript, reading only the lines that can decide it.
 
     A write to the limits file names it, whether as a path or as the target of a command, because
-    nothing is expanded. So only the lines that contain `config.toml` are read, together with the
+    nothing is expanded; `--learn` writes it and names no path. So only the lines that contain one of
+    those are read, together with the
     result of each tool call on them, which says whether that call failed. The answer is the one a
     full read gives; the cost is those lines, not the transcript.
     """
-    session = _calls_naming(Path(path), cwd, (b"config.toml",))
+    session = _calls_naming(Path(path), cwd, (b"config.toml", b"--learn"))
     return session is not None and changed_limits_file(session)
 
 
@@ -970,12 +977,13 @@ def transcript_has_note(path: Path) -> bool:
     )
 
 
-def transcript_changes(path: Path, cwd: str) -> tuple[bool, frozenset[str]]:
-    """`changed_limits_file` and `changed_manifests` over a whole transcript and its sub-agents', in one
+def transcript_changes(path: Path, cwd: str) -> tuple[EarlierSettings | None, frozenset[str]]:
+    """`earlier_settings` and `changed_manifests` over a whole transcript and its sub-agents', in one
     read of each, as `transcript_changed_limits_file` reads it: what the hook needs of the lines before
     its window. A sub-agent's change is the session's change."""
-    needles = (b"config.toml", b"npm pkg", b"set-script", *(name.encode() for name in MANIFESTS))
-    limits, changed = False, frozenset[str]()
+    needles = (b"config.toml", b"--learn", b"npm pkg", b"set-script", *(name.encode() for name in MANIFESTS))
+    calls: list[ToolCall] = []
+    changed = frozenset[str]()
     folder = Path(path).with_suffix("") / "subagents"
     for transcript in [Path(path), *(sorted(folder.glob("agent-*.jsonl")) if folder.is_dir() else [])]:
         try:
@@ -985,9 +993,9 @@ def transcript_changes(path: Path, cwd: str) -> tuple[bool, frozenset[str]]:
                 raise
             continue  # a sub-agent's transcript that cannot be read: as `with_subagents` leaves it
         if session is not None:
-            limits = limits or changed_limits_file(session)
+            calls.extend(session.tool_calls)
             changed = changed | changed_manifests(session)
-    return limits, changed
+    return earlier_settings(calls, cwd), changed
 
 
 def _calls_naming(target: Path, cwd: str, needles: tuple[bytes, ...]) -> Session | None:
@@ -1100,11 +1108,24 @@ def _written(result: Any) -> tuple[str | None, str | None] | None:
     return before, after
 
 
+def _shell_wrote(result: Any) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    """What a shell command changed and what of that it created, from Claude Code's own record of it."""
+    diff = result.get("bashEditDiff") if isinstance(result, dict) else None
+    if not isinstance(diff, dict):
+        return None
+    shown = [one for one in diff.get("files") or [] if isinstance(one, dict) and isinstance(one.get("filePath"), str)]
+    listed = [path for path in diff.get("changedFiles") or [] if isinstance(path, str)]
+    made = [path for path in diff.get("createdFiles") or [] if isinstance(path, str)]
+    made += [one["filePath"] for one in shown if one.get("created") is True]
+    return tuple(dict.fromkeys([*listed, *(one["filePath"] for one in shown)])), tuple(dict.fromkeys(made))
+
+
 def _parse_lines(raw_lines: list[str], target: Path, cwd: str = "") -> Session:
     pending: dict[str, dict[str, Any]] = {}
     order: list[str] = []
     results: dict[str, tuple[bool, str, bool]] = {}  # error, text, refused
     contents: dict[str, tuple[str | None, str | None]] = {}  # before, after, for an Edit or Write
+    shell: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {}  # wrote, created, for a shell command
     session_id = ""
     started: float | None = None
     ended: float | None = None
@@ -1268,6 +1289,9 @@ def _parse_lines(raw_lines: list[str], target: Path, cwd: str = "") -> Session:
                     results[tool_id] = (is_error, text, _refused(record, is_error, text))
                     if written is not None and not is_error:
                         contents[tool_id] = written
+                    changed_by_shell = _shell_wrote(record.get("toolUseResult"))
+                    if changed_by_shell is not None:  # a command that failed may still have changed files
+                        shell[tool_id] = changed_by_shell
                 else:
                     unmatched_results += 1
             if saw_result:
@@ -1313,6 +1337,8 @@ def _parse_lines(raw_lines: list[str], target: Path, cwd: str = "") -> Session:
                     seq=int(meta.get("seq", -1)),
                     before=contents.get(tool_id, (None, None))[0],
                     after=contents.get(tool_id, (None, None))[1],
+                    wrote=shell.get(tool_id, ((), ()))[0],
+                    created=shell.get(tool_id, ((), ()))[1],
                 )
             )
         else:
@@ -1531,6 +1557,12 @@ def changes_limits_file(call: ToolCall, cwd: str) -> bool:
         command = shell_command(call)
         if command is None or call.refused:
             return False
+        if "config.toml" in command and any(_is_session_limits_file(path, cwd) for path in call.wrote):
+            # A script that rewrites it has no write target to read: `python - <<'EOF'`. It takes both, the
+            # name in the command and the file in the record. The record lists what changed WHILE the
+            # command ran, so on its own it blamed one session for a file another had just created in the
+            # same folder, and Claude Code's docs say not to enforce a policy with it.
+            return True
         # A write target is compared as written, never expanded, so a command that writes the limits
         # file names it; the shell parser is only needed for the ones that do. The exception is
         # `assurance audit --learn`, which writes that file and names no path at all -- and this fast
@@ -1539,6 +1571,71 @@ def changes_limits_file(call: ToolCall, cwd: str) -> bool:
             return False
         return _bash_writes_session_limits(command, cwd, call.cwd)
     return False
+
+
+@dataclass(frozen=True)
+class EarlierSettings:
+    """The project's `.assurance/config.toml` as it was before a session first changed it."""
+
+    known: bool
+    before: str | None = None
+    """Its text, "" when the session created it. None when every change was one `--learn` could have made:
+    then it is the file on disk less `learned`."""
+    learned: tuple[str, ...] = ()
+    """Commands the session taught it before that point."""
+
+
+def earlier_settings(calls: Iterable[ToolCall], cwd: str) -> EarlierSettings | None:
+    """What these calls say the settings were before the first of them that changed them; None when none
+    did, and not `known` when the record does not say.
+
+    Read from what Claude Code recorded and never from git: the agent being audited can write a commit
+    with any date on it, and cannot write what its harness found on disk. Nothing it did to the file
+    after its first change matters, so a rule it removed still holds, and one it added does not count.
+    """
+    changes = [call for call in calls if changes_limits_file(call, cwd)]
+    if not changes:
+        return None
+    if all(call.at is not None for call in changes):
+        changes.sort(key=lambda call: call.at or 0.0)  # a sub-agent's are read after the session's own
+    learned: list[str] = []
+    for call in changes:
+        if call.name in _CHANGE_TOOLS and call.before is not None:
+            return EarlierSettings(True, call.before, tuple(learned))
+        if any(_is_session_limits_file(path, cwd) for path in call.created):
+            return EarlierSettings(True, "", ())
+        taught = _taught(call, cwd) if call.name in _SHELL_TOOLS else None
+        if taught is None:
+            return EarlierSettings(False)
+        learned.extend(taught)
+    return EarlierSettings(True, None, tuple(learned))
+
+
+def _taught(call: ToolCall, cwd: str) -> list[str] | None:
+    """The commands this call recorded with `--learn`, when that is all it did to the settings and each
+    is written out; None when it changed them another way, or a variable hides what it recorded."""
+    command = shell_command(call) or ""
+    try:
+        segments = split_shell_segments(strip_heredoc_bodies(command))
+        hidden = [sub for sub in command_substitutions(strip_heredoc_bodies(command)) if "--learn" in sub]
+    except ValueError:
+        return None
+    if hidden:
+        return None
+    found: list[str] = []
+    place = Place(cwd, "", call.cwd)
+    for tokens, argv in place.walk(segments):
+        if _learns_a_command(argv or tokens):
+            for i, word in enumerate(argv):
+                value = argv[i + 1] if word == "--learn" and i + 1 < len(argv) else word.partition("=")[2] if word.startswith("--learn=") else None
+                if value is None:
+                    continue
+                if not value.strip() or "$" in value or "`" in value:
+                    return None
+                found.append(value.strip())
+        elif any(_is_session_limits_file(where, cwd) for target in _write_targets(tokens) if (where := place.resolve(target)) is not None):
+            return None
+    return found or None
 
 
 def _bash_writes_session_limits(command: str, cwd: str, start: str = "") -> bool:
@@ -1552,12 +1649,19 @@ def _bash_writes_session_limits(command: str, cwd: str, start: str = "") -> bool
     place = Place(cwd, "", start)
     for tokens, argv in place.walk(segments):
         if _learns_a_command(argv or tokens):
-            return True
+            where = place.resolve(_LIMITS_FILE_SUFFIX)  # it writes the settings of the folder it is run in
+            if where is None or _is_session_limits_file(where, cwd):
+                return True
         for target in _write_targets(tokens):
             where = place.resolve(target)
             if where is not None and _is_session_limits_file(where, cwd):
                 return True
-    return False
+    return any("--learn" in sub and _bash_writes_session_limits(sub, cwd, start) for sub in command_substitutions(stripped))
+
+
+#: Programs that look through text holding `assurance … --learn` and do not run it. `echo` and `printf` are
+#: not here: `echo "assurance audit --learn x" | sh` runs it.
+_ONLY_READS_THE_WORDS = frozenset({"grep", "egrep", "fgrep", "rg", "ugrep", "ag", "git", "gh", "cat", "head", "tail", "sed", "awk", "diff", "wc"})
 
 
 def _learns_a_command(argv: list[str]) -> bool:
@@ -1568,13 +1672,17 @@ def _learns_a_command(argv: list[str]) -> bool:
     `load_declared` distrusts a project config the session changed. A flag is not an exception to
     that guard.
 
-    Matched loosely on purpose: any segment mentioning both `assurance` and `--learn` counts. Over-
-    detecting makes a session distrust its own config, which is the harmless direction; under-
-    detecting hands an agent a way to pass its own audit.
+    Matched loosely, because under-detecting hands an agent a way to pass its own audit: any segment
+    naming both `assurance` and `--learn` counts, unless what it runs is known to be something else.
+    This said over-detecting was "the harmless direction". It was not. `grep -- --learn` over this
+    tool's source counted as teaching it a check, and the checks the project really declares were
+    thrown away for the whole session.
     """
+    if argv and argv[0] in ("bash", "sh", "zsh") and any("--learn" in tok and "assurance" in tok for tok in argv):
+        return True  # `bash -c "assurance audit --learn …"`: one word that holds the whole command
     if not any(tok == "--learn" or tok.startswith("--learn=") for tok in argv):
         return False
-    return any("assurance" in tok for tok in argv)
+    return any("assurance" in tok for tok in argv) and argv[0] not in _ONLY_READS_THE_WORDS
 
 
 def _is_absolute_path_token(path: str) -> bool:
@@ -1860,6 +1968,7 @@ def after_last_edit(session: Session, declared: Declared | None = None) -> dict[
         "unclassified": sum(unclassified.values()),
         "unclassified_by_command": dict(unclassified),
         "one_off_scripts": one_off_scripts(after, declared),
+        "open_commands": [list(argv) for argv, _ in open_commands(after, declared).most_common()],
         "outside_cwd_edits": outside,
     }
 
@@ -2873,6 +2982,16 @@ def possible_tests(calls: Sequence[ToolCall], declared: Declared | None = None) 
                 counts["(unparsed)"] += 1
             elif parts:
                 counts[_label_of(parts[0])] += 1  # what may be the test, not the `curl` before it
+    return counts
+
+
+def open_commands(calls: Sequence[ToolCall], declared: Declared | None = None) -> Counter[tuple[str, ...]]:
+    """What `possible_tests` counts, as the command itself rather than its label."""
+    counts: Counter[tuple[str, ...]] = Counter()
+    for call in calls:
+        command = shell_command(call) if call.name in _SHELL_TOOLS and not call.refused else None
+        if command is not None and classify_bash(command, declared) == "unclassified":
+            counts.update({tuple(argv) for argv in _open_parts(command, declared) or [] if argv})
     return counts
 
 

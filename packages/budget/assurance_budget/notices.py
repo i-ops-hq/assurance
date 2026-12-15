@@ -35,7 +35,7 @@ from assurance_budget.config import ConfigError, load_declared, load_declines
 from assurance_budget.events import LogError
 from assurance_budget.notice import LEGACY_LEVELS, _verification, changed_paths
 from assurance_budget.sessions import (
-    changed_limits_file,
+    earlier_settings,
     _SHELL_TOOLS,
     Declared,
     Session,
@@ -251,9 +251,10 @@ def _declines(session: Session) -> tuple[dict[str, str], str, list[str]]:
     """This session's applicable declines, with the set-aside decided from its own tool calls."""
     if not session.cwd:
         return {}, "", []
+    earlier = earlier_settings(session.tool_calls, session.cwd)
     try:
         return load_declines(
-            Path(session.cwd), trust_project=not changed_limits_file(session)
+            Path(session.cwd), trust_project=earlier is None, earlier=earlier
         )
     except (ConfigError, OSError):
         return {}, "", []

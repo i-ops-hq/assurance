@@ -33,7 +33,7 @@ NOT CONFIRMED
     pytest -q tests/test_invoice.py: did not run after the last edit to src/billing/rates.py (14:09); it last failed at 14:08, before that.
     Only what the last prompt names is checked here; whether the work does what it asks is not.
   Not classified: 2 shell commands (make lint-fix, python script), so whether they read, wrote or tested anything is unknown.
-  → assurance audit --learn "<the command that tests this project>"  — counts from the next session, never this one
+  → assurance audit --learn "<the command that tests this project>"  — run it yourself: a session cannot teach itself its own check
 
 CONFIRMED
   Not read: 0 lines.
