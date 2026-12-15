@@ -3432,7 +3432,7 @@ def find_latest_session(cwd: Path, projects_dir: Path | None = None) -> Path | N
     return None
 
 
-#: A Claude Code session id, as a skill has it in `${CLAUDE_SESSION_ID}`. Anything else, a path or a
+#: A Claude Code session id, as `CLAUDE_CODE_SESSION_ID` has it. Anything else, a path or a
 #: glob pattern above all, names no transcript.
 _SESSION_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z_-]{0,127}")
 

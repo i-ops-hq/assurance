@@ -73,6 +73,13 @@ EXIT_OK = 0
 EXIT_GATE = 1
 EXIT_UNREADABLE = 2
 
+#: `--session current`, and the variable Claude Code sets for every command it runs. Read here rather
+#: than written into the command as `$...`: the skill's version of that named a variable that does not
+#: exist, a shell turned it into nothing, and every `/assurance:audit` failed. It also means one command
+#: works in Bash and in PowerShell, which spell a variable differently.
+CURRENT_SESSION = "current"
+CURRENT_SESSION_VARIABLE = "CLAUDE_CODE_SESSION_ID"
+
 
 
 #: Transcript sources whose harness refuses an edit to a file the model has not read.
@@ -296,8 +303,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--session",
         metavar="ID",
         help=(
-            "Audit the Claude Code session with this id (a skill has it as ${CLAUDE_SESSION_ID}): "
-            "read that session's transcript, found by its file name, and no other"
+            "Audit the Claude Code session with this id, or `current` for the one this command is run "
+            "from: read that session's transcript, found by its file name, and no other"
         ),
     )
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit the report as JSON")
@@ -441,8 +448,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.transcript:
         path = Path(args.transcript).expanduser()
     elif args.session is not None:
-        # Never a search by folder instead, which reads other sessions: an empty id is what a
-        # Claude Code that does not fill in ${CLAUDE_SESSION_ID} passes, and it is said as such.
+        # Never a search by folder instead, which reads other sessions: an empty id is what an unset
+        # shell variable passes, and it is said as such.
+        if args.session == CURRENT_SESSION:
+            args.session = os.environ.get(CURRENT_SESSION_VARIABLE, "")
+            if not args.session:
+                print(
+                    f"assurance audit: --session current needs {CURRENT_SESSION_VARIABLE}, which Claude "
+                    "Code sets for the commands it runs, and it is not set here. Outside a session, leave "
+                    "out --session to audit this folder's newest one.",
+                    file=sys.stderr,
+                )
+                return EXIT_UNREADABLE
         path = find_session(args.session)
         if path is None:
             print(

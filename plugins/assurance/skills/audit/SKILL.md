@@ -10,19 +10,19 @@ Run this command with the Bash tool, in the folder the session is working in, an
 it prints:
 
 ```
-uvx assurance@0.1.47 audit --session "$CLAUDE_SESSION_ID"
+uvx assurance@0.1.47 audit --session current
 ```
 
 The user will be asked to approve it, as they are for any command. Nothing here runs by itself.
 
-`--session` is not optional. It names the session to read, so the audit opens that session's
+`--session current` is not optional. It names the session to read, so the audit opens that session's
 transcript and no other; without it the audit looks for this folder's most recent session by reading
 the start of each newer transcript, which is the wrong one as often as not.
 
 If `uvx` is not installed, run this instead:
 
 ```
-assurance audit --session "$CLAUDE_SESSION_ID"
+assurance audit --session current
 ```
 
 If neither is available, tell the user that Assurance needs uv (https://docs.astral.sh/uv/) or
