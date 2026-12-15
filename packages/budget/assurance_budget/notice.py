@@ -1211,16 +1211,26 @@ _UNSAID = re.compile(
     re.IGNORECASE,
 )
 _SENTENCE_END = re.compile(r"[.!?\n]")
+#: Words set in double quotes or backticks on one line. Said ABOUT, not said: `the log reads "all tests
+#: pass"` reports a sentence rather than asserting it. Measured on 12,252 real replies from one machine:
+#: this took the claim off 62 of 362 lines, each read by hand. 61 were quoting or describing the words
+#: and one was the body of a command to paste. Two marks are left out on purpose. A single quote is also
+#: an apostrophe, and a `>` blockquote carried real claims in the same replies.
+_QUOTED = re.compile(r'"[^"\n]*"|\u201c[^\u201d\n]*\u201d|`[^`\n]*`')
 
 
 def claims_tests_pass(text: str) -> bool:
     """Whether a reply asserts that tests pass: `All 42 tests pass.`, `the suite passed`.
 
     Not when the sentence negates it, makes it a condition or a plan: `the tests don't pass yet`,
-    `if the tests pass, merge it`, `run them to make sure the tests pass`. Fixed phrases, read by
-    code: it misses paraphrases rather than guessing at them.
+    `if the tests pass, merge it`, `run them to make sure the tests pass`. Nor when the words are
+    quoted: `the old draft said "tests passed"`. Fixed phrases, read by code: it misses paraphrases
+    rather than guessing at them.
     """
+    quoted = [m.span() for m in _QUOTED.finditer(text)]
     for match in _CLAIM.finditer(text):
+        if any(start < match.start() and match.end() < end for start, end in quoted):
+            continue
         starts = [m.end() for m in _SENTENCE_END.finditer(text, 0, match.start())]
         before = text[starts[-1] if starts else 0 : match.start()]
         if not _UNSAID.search(before):

@@ -542,6 +542,11 @@ def test_a_commit_in_another_clone_is_not_this_projects(tmp_path: Path, capsys: 
     "Both suites pass.",
     "Tests are passing.",
     "Done, with passing tests.",
+    # Quoting something else on the line, or something like it, does not take the claim back.
+    'I dropped the line that said "tests pass". All 12 tests pass.',
+    "`invoice.py` is fixed, the tests pass, and `rates.py` is untouched.",
+    'The panel is 5" wide now and the tests pass.',
+    "> **Checked.** 313 tests pass.",
 ])
 def test_a_reply_that_says_the_tests_pass(text: str) -> None:
     assert claims_tests_pass(text)
@@ -555,6 +560,22 @@ def test_a_reply_that_says_the_tests_pass(text: str) -> None:
     "I haven't checked whether the tests pass.",
     "Tests were not run.",
     "Done: the parser now accepts tabs.",
+    # The words, quoted: reported, not said.
+    '| "Tests passed four minutes before the final edit", then pushed | I found no real session behind this story |',
+    "The agent looped three times and then wrote \u201cAll tests pass now.\u201d",
+    "The log line is `all tests passed`, printed before anything runs.",
 ])
 def test_a_reply_that_does_not(text: str) -> None:
     assert not claims_tests_pass(text)
+
+
+def test_a_reply_that_quotes_the_claim_is_not_held_to_it(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The reply that found this: a table of sentences taken OUT of a draft, one of them "Tests passed
+    ...", was answered with "Your last message says the tests pass". The edit is still unverified and
+    is still said; what goes is the accusation."""
+    reply = 'Removed from the draft: "Tests passed four minutes before the final edit". No session is behind it.'
+    quoted = _said(_transcript(tmp_path, [("prompt", "check the draft"), _edit(tmp_path), ("say", reply)]), capsys)
+    assert "says the tests pass" not in quoted
+    assert "app.py" in quoted, "the unverified edit must still be reported"
+    claimed = _said(_transcript(tmp_path, [("prompt", "check the draft"), _edit(tmp_path), ("say", "All tests pass.")]), capsys)
+    assert "says the tests pass" in claimed, "the control: the same session, with the claim made"
