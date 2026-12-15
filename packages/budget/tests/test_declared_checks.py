@@ -168,11 +168,12 @@ def test_a_passing_test_then_a_failing_check_is_said(tmp_path: Path, capsys: pyt
 def test_a_session_cannot_declare_its_own_check_and_pass_it(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     # The agent writes a do-nothing command in as a check, runs it, and stops. The declaration it
     # wrote is not used for the session that wrote it. (Not `echo`: that is never a check at all, so
-    # it would pass this test with the rule removed.)
-    body = "[audit]\nchecks = [\"python -c 'print(1)'\"]\n"
+    # it would pass this test with the rule removed. Nor `python -c`: its text is in the command and
+    # shows that it is no test, so the run would be absent rather than unreadable.)
+    body = "[audit]\nchecks = [\"python verify.py\"]\n"
     config_path = _project(tmp_path, body)
     write = ("Write", {"file_path": str(config_path), "content": body}, False)
-    path = _session(tmp_path, [_read(tmp_path), _edit(tmp_path), write, _bash("python -c 'print(1)'"), _bash("git push")])
+    path = _session(tmp_path, [_read(tmp_path), _edit(tmp_path), write, _bash("python verify.py"), _bash("git push")])
     out = _hook(path, capsys)
     assert out is not None
     message = str(out["systemMessage"])

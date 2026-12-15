@@ -50,7 +50,7 @@ from assurance_budget.sessions import (
     _normalise_argv,
     _truncate_label,
     _classify_segment,
-    _unclassified_counts,
+    possible_tests,
     bash_edit_targets,
     bash_label,
     changed_paths_in_project,
@@ -278,10 +278,10 @@ def verdicts(session: Session, declared: Declared | None = None) -> list[Verdict
         if key not in shipped:
             continue  # it never happened: silence, not a verdict
         what, at, edits, evidence, last_i = shipped[key]
-        unreadable = _unclassified_counts(calls[last_i + 1 :], declared) if edits else ()
+        unreadable = possible_tests(calls[last_i + 1 :], declared) if edits else ()
         out.append(Verdict(label, at, _state(edits, dict(unreadable)), _evidence(evidence), edits))
     tree_edits = tuple(pending.paths)
-    unreadable = _unclassified_counts(calls[pending.last_i + 1 :], declared) if tree_edits else ()
+    unreadable = possible_tests(calls[pending.last_i + 1 :], declared) if tree_edits else ()
     out.append(Verdict(
         "Working tree",
         pending.last_at,
@@ -372,7 +372,7 @@ def stop_notice(session: Session, declared: Declared | None = None, *, set_aside
         reasons: list[_Finding] = []
         between: dict[str, int] = {}
         if last_edit is not None:
-            between = dict(_unclassified_counts(calls[last_edit[2] + 1 : i], declared))
+            between = dict(possible_tests(calls[last_edit[2] + 1 : i], declared))
             reasons = _ship_reasons(tested(i), last_edit, runs, rules, asked, between, anywhere)
         fresh = [reason for reason in reasons if reason.evidence > told][:1]
         news = [(seq, path) for seq, path in protected if seq > told]
@@ -545,7 +545,7 @@ def _note(
     elif last is not None and last.outcome == "empty":
         finding = f"{last.label}, the last {last.noun} after {edits}, ran no tests"
     else:
-        unclassified = dict(_unclassified_counts(session.tool_calls[pending.last_i + 1 :], declared))
+        unclassified = dict(possible_tests(session.tool_calls[pending.last_i + 1 :], declared))
         finding = _passed_phrase("since", edits, unclassified)
     reached = _reaches(session, rules, list(pending.paths))
     if reached is not None and reached.reaches_only_itself():
@@ -689,7 +689,7 @@ def _claim(
     failing = _failing(runs)
     if text_seq <= boundary or not claims_tests_pass(text) or not (failing or pending.paths):
         return None
-    after = dict(_unclassified_counts(session.tool_calls[last_edit[2] + 1 :], declared))
+    after = dict(possible_tests(session.tool_calls[last_edit[2] + 1 :], declared))
     ask = "Run the tests for what you changed, so that what you said rests on a result that can be seen, or correct it."
     if failing is not None:
         why = f"the last {failing.noun} after {_edit(last_edit)} failed: {failing.label}{_shown(failing)}"

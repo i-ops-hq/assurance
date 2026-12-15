@@ -1388,7 +1388,10 @@ def _after_last_edit_line(after: dict[str, Any]) -> str:
     if tests == 0 and checks == 0:
         unclassified = int(after.get("unclassified") or 0)
         if not unclassified:
-            return f"{prefix} no test or check command ran"
+            scripts = int(after.get("one_off_scripts") or 0)
+            # Counted out loud: a one-off script may have checked something, and it is not a test.
+            did = f"; {_count_phrase(scripts, 'one-off script', 'one-off scripts')} did" if scripts else ""
+            return f"{prefix} no test or check command ran{did}"
         which = _unclassified_breakdown(after.get("unclassified_by_command") or {})
         which = f" ({which})" if which else ""
         ran = _count_phrase(unclassified, "unclassified command", "unclassified commands")

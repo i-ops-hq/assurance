@@ -164,7 +164,7 @@ _NPM_WRITE_SUBCOMMANDS = frozenset(
 _LABEL_MAX = 60
 # Leading keywords that introduce a following command in the same segment (`do pytest`).
 _LEADING_CONTROL = frozenset({"do", "then", "else", "elif"})
-_WRAPPER_NO_ARG = frozenset({"time", "sudo", "command", "exec", "xargs", "env"})
+_WRAPPER_NO_ARG = frozenset({"time", "sudo", "command", "exec", "xargs", "env", "nohup"})
 _RUNNER_PREFIXES: tuple[tuple[str, ...], ...] = (
     ("pnpm", "exec"),
     ("pnpm", "dlx"),
@@ -539,6 +539,21 @@ _READ_PREFIXES: tuple[tuple[str, ...], ...] = (
     ("realpath",),
     ("dirname",),
     ("basename",),
+    ("base64",),
+    ("comm",),
+    ("tac",),
+    ("join",),
+    ("paste",),
+    ("seq",),
+    ("fold",),
+    ("column",),
+    ("rev",),
+    ("strings",),
+    ("hexdump",),
+    ("cksum",),
+    ("sha1sum",),
+    ("md5",),
+    ("sw_vers",),
     ("sha256sum",),
     ("shasum",),
     ("md5sum",),
@@ -1728,9 +1743,11 @@ def after_last_edit(session: Session, declared: Declared | None = None) -> dict[
     Returns `None` when the session has no such edits inside `cwd`. Scratch edits outside `cwd`
     do not restart the clock; they are counted as `outside_cwd_edits`.
 
-    Shell commands after the edit that could not be classified are counted too (`unclassified`,
-    `unclassified_by_command`). A project's own check script is one of them, so "no test or check
-    ran" is only true when this count is zero; otherwise none that was recognised did.
+    Shell commands after the edit that could have been the project's own check and could not be
+    classified are counted too (`unclassified`, `unclassified_by_command`), so "no test or check ran" is
+    only true when this count is zero; otherwise none that was recognised did. One that cannot have been
+    it (`could_be_the_test`) is not counted there. Those that were scripts written for one use are
+    `one_off_scripts`.
     """
     last_i: int | None = None
     last_at: float | None = None
@@ -1823,7 +1840,8 @@ def after_last_edit(session: Session, declared: Declared | None = None) -> dict[
                     "outcome": outcome,
                 }
             )
-    unclassified = _unclassified_counts(session.tool_calls[last_i + 1 :], declared)
+    after = session.tool_calls[last_i + 1 :]
+    unclassified = possible_tests(after, declared)
     return {
         "at": last_at,
         "by": last_by,
@@ -1841,6 +1859,7 @@ def after_last_edit(session: Session, declared: Declared | None = None) -> dict[
         "check_labels": _group_test_labels(check_runs),
         "unclassified": sum(unclassified.values()),
         "unclassified_by_command": dict(unclassified),
+        "one_off_scripts": one_off_scripts(after, declared),
         "outside_cwd_edits": outside,
     }
 
@@ -2701,6 +2720,172 @@ def _unclassified_counts(
     return counts
 
 
+#: Programs no project's test is: they move, fetch or pack bytes. They stay unclassified, because what
+#: they read and wrote is not known here, and that is a different question from whether one was the test.
+_NEVER_A_TEST = frozenset({
+    "curl", "wget", "rsync", "scp", "osascript", "open", "pbcopy", "pbpaste", "tar", "zip", "unzip", "textutil", "qlmanage", "sips",
+})
+_NEVER_A_TEST_PREFIXES = (
+    ("git", "archive"), ("git", "worktree"), ("git", "init"), ("git", "config"),
+    ("python", "-m", "py_compile"), ("python", "-m", "http.server"), ("python", "-m", "json.tool"),
+    # This tool reading a session is not the project's test of its code.
+    ("assurance", "audit"), ("assurance", "notices"), ("assurance", "hook"), ("assurance", "coupling"), ("assurance", "--help"),
+)
+
+#: How a language is given a program in the command itself, rather than a file to run.
+_INLINE_FLAGS: dict[str, frozenset[str]] = {
+    "python": frozenset({"-c"}), "node": frozenset({"-e", "--eval", "-p", "--print"}), "ruby": frozenset({"-e"}),
+    "perl": frozenset({"-e", "-ne", "-pe"}), "php": frozenset({"-r"}),
+}
+#: What an inline script would have to contain to run a test it does not spell out: starting a program,
+#: loading code by name, or bringing in a test or a test library. Wide on purpose. A match only means the
+#: question stays open, and a miss would say "no test ran" over one that did.
+_COULD_RUN_A_TEST = re.compile(
+    r"subprocess|\bos\s*\.\s*(?:system|popen|exec|spawn|posix_spawn|fork)|\bpopen|\bpty\b|child_process|execa|zx|\bspawn|\bexec"
+    r"|\beval\b|\bsystem\b|\bcompile\s*\(|runpy|importlib|__import__|getattr|multiprocessing|asyncio|\bShell\b"
+    r"|pytest|unittest|doctest|hypothesis|\bnose\b|node:test|\bmocha\b|\bjest\b|vitest|playwright|selenium|minitest|rspec"
+    r"|^\s*(?:import|from)\s[^\n]*test|\b(?:require|import)\s*\(?\s*['\"][^'\"\n]*test",
+    re.I | re.M,
+)
+#: Languages where a backtick runs a command. In Python and JavaScript it is text.
+_BACKTICK_RUNS = frozenset({"ruby", "perl", "php"})
+
+
+def _heredoc_bodies(command: str) -> list[str]:
+    """The text of every heredoc in `command`, by the same reading `strip_heredoc_bodies` drops it with."""
+    lines = command.split("\n")
+    bodies: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        match = _HEREDOC_OP.search(line)
+        if match is None:
+            continue
+        terminator = match.group(1) or match.group(2) or match.group(3) or ""
+        strip_tabs = line[match.start() : match.start() + 3] == "<<-"
+        body: list[str] = []
+        while i < len(lines):
+            text = lines[i]
+            i += 1
+            if (text.lstrip("\t") if strip_tabs else text) == terminator:
+                break
+            body.append(text)
+        bodies.append("\n".join(body))
+    return bodies
+
+
+def _inline_script(argv: list[str]) -> str | None:
+    """The program a command carries in its arguments, "" when it is read from stdin, or None when this
+    is not an inline script at all: `python -c …`, `node -e …`, `perl -0pi -e …`, `python -`."""
+    flags = _INLINE_FLAGS.get(argv[0]) if argv else None
+    if flags is None:
+        return None
+    if len(argv) == 1 or argv[1] == "-":
+        return ""
+    for i, word in enumerate(argv[1:], start=1):
+        if word in flags:
+            return argv[i + 1] if i + 1 < len(argv) else ""
+        if not word.startswith("-"):
+            return None  # `python scripts/check.py -c x`: a file, and the flag is the file's
+    return None
+
+
+def _could_run_a_test(program: str, language: str) -> bool:
+    return bool(_COULD_RUN_A_TEST.search(program)) or (language in _BACKTICK_RUNS and "`" in program)
+
+
+def _open_parts(command: str, declared: Declared | None = None) -> list[list[str]] | None:
+    """The parts of `command` that could not be classified and may have been the project's test: none
+    when its own text settles that. None when the command could not be read at all."""
+    try:
+        segments = shell_segments(command)
+        inner = command_substitutions(strip_heredoc_bodies(command))
+    except ValueError:
+        return None
+    bodies = _heredoc_bodies(command)
+    found: list[list[str]] = []
+    from_stdin: list[list[str]] = []
+    for tokens in segments:
+        if _classify_segment(tokens, declared) != "unclassified":
+            continue
+        argv = _strip_git_globals(_normalise_argv(_drop_redirections(tokens)) or [])
+        if argv and (argv[0] in _NEVER_A_TEST or any(_startswith(argv, prefix) for prefix in _NEVER_A_TEST_PREFIXES)):
+            continue
+        program = _inline_script(argv)
+        if program is None:
+            found.append(argv)
+        elif program:
+            if "$" in program and argv[0] == "python" or _could_run_a_test(program, argv[0]):
+                found.append(argv)
+        elif "<<" in tokens or "<<-" in tokens:
+            from_stdin.append(argv)
+        else:
+            found.append(argv)  # its text came through a pipe or a file, so it is not here to read
+    if from_stdin and (
+        len(bodies) < len(from_stdin) or any(_could_run_a_test(body, argv[0]) for body in bodies for argv in from_stdin)
+    ):
+        found.extend(from_stdin)
+    for text in inner:
+        if text.strip() and classify_bash(text, declared) == "unclassified":
+            parts = _open_parts(text, declared)
+            if parts is None or parts:
+                found.append([])  # labelled as a substitution, as `_unclassified_label` does
+    return found
+
+
+def could_be_the_test(command: str, declared: Declared | None = None) -> bool:
+    """Whether a command that could not be classified may still have been the project's test or check.
+
+    False only when the command's own text settles it: every part of it that could not be classified is a
+    program no test is (`curl`), or a script written into the command for one use, whose text starts
+    nothing and brings in no test. Anything else is True, and a script whose text is not in the command
+    (`python - < f.py`, `cat f.py | python`) above all.
+
+    A one-off script can still have checked something. That is why the report counts them out loud beside
+    "no test or check command ran" instead of leaving them out.
+    """
+    parts = _open_parts(command, declared)
+    return parts is None or bool(parts)
+
+
+def _runs_an_inline_script(command: str, declared: Declared | None = None) -> bool:
+    try:
+        segments = shell_segments(command)
+    except ValueError:
+        return False
+    return any(_inline_script(_normalise_argv(_drop_redirections(tokens)) or []) is not None for tokens in segments)
+
+
+def possible_tests(calls: Sequence[ToolCall], declared: Declared | None = None) -> Counter[str]:
+    """The commands that leave "did a test run after this edit" open, by label. `_unclassified_counts`
+    answers the wider question, what could not be read, and counts every command here and more."""
+    counts: Counter[str] = Counter()
+    for call in calls:
+        if call.name not in _SHELL_TOOLS or call.refused:
+            continue
+        command = shell_command(call)
+        if command is None:
+            counts["(no command)"] += 1
+        elif classify_bash(command, declared) == "unclassified":
+            parts = _open_parts(command, declared)
+            if parts is None:
+                counts["(unparsed)"] += 1
+            elif parts:
+                counts[_label_of(parts[0])] += 1  # what may be the test, not the `curl` before it
+    return counts
+
+
+def one_off_scripts(calls: Sequence[ToolCall], declared: Declared | None = None) -> int:
+    """How many of these commands ran a script written for one use, and nothing that could be the test."""
+    count = 0
+    for call in calls:
+        command = shell_command(call) if call.name in _SHELL_TOOLS and not call.refused else None
+        if command is not None and classify_bash(command, declared) == "unclassified":
+            count += _runs_an_inline_script(command, declared) and not could_be_the_test(command, declared)
+    return count
+
+
 def _unclassified_label(command: str, declared: Declared | None = None) -> str:
     try:
         segments = shell_segments(command)
@@ -2710,20 +2895,25 @@ def _unclassified_label(command: str, declared: Declared | None = None) -> str:
         if _classify_segment(tokens, declared) != "unclassified":
             continue
         argv = _normalise_argv(_drop_redirections(tokens)) or []
-        if not argv:
-            continue
-        head = argv[0]
-        if head == "python" and len(argv) > 1:
-            if argv[1] == "-m" and len(argv) > 2:
-                return f"python -m {argv[2]}"
-            if argv[1] in ("-c", "-"):
-                return f"python {argv[1]}"
-            return "python script"
-        if head in _TWO_WORD_LABELS and len(argv) > 1 and not argv[1].startswith("-"):
-            return f"{head} {argv[1]}"
-        return head
+        if argv:
+            return _label_of(argv)
     # Every segment classified on its own: the unknown part is inside a $( … ) substitution.
-    return "(inside $( ))"
+    return _label_of([])
+
+
+def _label_of(argv: list[str]) -> str:
+    if not argv:
+        return "(inside $( ))"
+    head = argv[0]
+    if head == "python" and len(argv) > 1:
+        if argv[1] == "-m" and len(argv) > 2:
+            return f"python -m {argv[2]}"
+        if argv[1] in ("-c", "-"):
+            return f"python {argv[1]}"
+        return "python script"
+    if head in _TWO_WORD_LABELS and len(argv) > 1 and not argv[1].startswith("-"):
+        return f"{head} {argv[1]}"
+    return head
 
 
 def bash_kinds_count(session: Session, declared: Declared | None = None) -> dict[str, int]:
@@ -2824,6 +3014,10 @@ def command_substitutions(command: str) -> list[str]:
     return _scan_shell(command)[1]
 
 
+#: `${ … }` with nothing inside that could hide a command or a quote: that is left to the rules below.
+_PLAIN_EXPANSION = re.compile(r"\$\{[^{}`$'\"\\\n]*\}")
+
+
 def _scan_shell(command: str) -> tuple[list[str], list[str]]:
     """Split a command into shell words and operators, the way the shell does.
 
@@ -2913,6 +3107,10 @@ def _scan_shell(command: str) -> tuple[list[str], list[str]]:
             out.append("||")
             i += 2
             continue
+        if ch == "#":  # a word that starts with `#` starts a comment, and an apostrophe in it opens nothing
+            end_of_line = s.find("\n", i)
+            i = n if end_of_line < 0 else end_of_line
+            continue
         redir = _match_redir_op(s, i)
         if redir is not None:
             op, ni = redir
@@ -2988,6 +3186,11 @@ def _scan_shell(command: str) -> tuple[list[str], list[str]]:
                 subs.append(s[i + 1 : stop - 1])
                 word.append(s[i:stop])
                 i = stop
+                continue
+            plain = _PLAIN_EXPANSION.match(s, i) if c == "$" else None
+            if plain is not None:  # `${p##* }` is one word, space, `#` and all
+                word.append(plain.group(0))
+                i = plain.end()
                 continue
             word.append(c)
             i += 1
@@ -3235,9 +3438,12 @@ def _normalise_argv(tokens: list[str]) -> list[str] | None:
         if head != argv[0]:
             argv[0] = head
         if argv[0] == "timeout" and len(argv) >= 3:
-            argv = argv[2:]
+            argv = _after_flags(argv[1:], _TIMEOUT_VALUE_FLAGS, _TIMEOUT_FLAGS)[1:]
             changed = True
             continue
+        if argv[0] == "command" and len(argv) > 2 and argv[1] in ("-v", "-V"):
+            argv = ["which", *argv[2:]]  # it says where the program is, and runs nothing
+            break
         if argv[0] == "nice":
             if len(argv) >= 3 and argv[1] == "-n":
                 argv = argv[3:]
@@ -3247,8 +3453,8 @@ def _normalise_argv(tokens: list[str]) -> list[str] | None:
                 argv = argv[1:]
                 changed = True
                 continue
-        if argv[0] == "env":
-            argv = argv[1:]
+        if argv[0] == "env" and len(argv) > 1:
+            argv = _after_flags(argv[1:], _ENV_VALUE_FLAGS, _ENV_FLAGS)
             while argv and _is_assignment(argv[0]):
                 argv = argv[1:]
             changed = True
@@ -3278,9 +3484,11 @@ def _normalise_argv(tokens: list[str]) -> list[str] | None:
     # Runner prefixes.
     for prefix in _RUNNER_PREFIXES:
         if _startswith(argv, prefix):
-            argv = argv[len(prefix) :]
-            if prefix == ("uvx",) and len(argv) >= 2 and argv[0] == "--from":
-                argv = argv[2:]
+            argv = _after_flags(argv[len(prefix) :], *_RUNNER_FLAGS.get(prefix, (frozenset(), frozenset())))
+            if prefix == ("uv", "run") and len(argv) > 1 and argv[0] in ("-m", "--module"):
+                argv = ["python", "-m", *argv[1:]]
+            if prefix in _FETCHING_RUNNERS and argv:
+                argv = [_VERSIONED.sub(r"\1", argv[0]), *argv[1:]]
             break
     if not argv:
         return None
@@ -3290,11 +3498,65 @@ def _normalise_argv(tokens: list[str]) -> list[str] | None:
     base = _PROGRAM_ALIASES.get(base, base)
     if base in _PYTHON_NAMES or base.startswith("python3."):
         argv[0] = "python"
+        argv[1:] = _after_flags(argv[1:], _PYTHON_VALUE_FLAGS, _PYTHON_FLAGS)
     elif base in _PIP_NAMES:
         argv[0] = "pip"
     else:
         argv[0] = base
     return argv
+
+
+#: Flags a wrapper or runner takes before the program it runs, as (takes a value, takes none). Closed
+#: lists: a flag that is in neither stops the reading there, so the command stays unclassified rather
+#: than having a flag's value read as the program. `uv run --directory` is left out on purpose. It runs
+#: in another folder, and dropping it would count another project's tests as this one's.
+_TIMEOUT_VALUE_FLAGS = frozenset({"-k", "--kill-after", "-s", "--signal"})
+_TIMEOUT_FLAGS = frozenset({"--preserve-status", "--foreground", "-v", "--verbose"})
+_ENV_VALUE_FLAGS = frozenset({"-u", "--unset"})
+_ENV_FLAGS = frozenset({"-i", "-", "--ignore-environment"})
+_PYTHON_VALUE_FLAGS = frozenset({"-W", "-X"})
+_PYTHON_FLAGS = frozenset({"-u", "-I", "-B", "-E", "-s", "-S", "-O", "-OO", "-q", "-P", "-v", "-b", "-bb"})
+_UV_VALUE_FLAGS = frozenset({
+    "--from", "--with", "-w", "--with-editable", "--with-requirements", "-p", "--python", "--extra", "--group",
+    "--only-group", "--no-group", "--no-extra", "--project", "--package", "--env-file", "--index", "--default-index",
+    "--index-url", "-i", "--extra-index-url", "--cache-dir", "--config-file", "--color", "--exclude-newer",
+    "--refresh-package", "--reinstall-package", "--upgrade-package", "-P", "--link-mode", "--resolution", "--prerelease",
+})
+_UV_FLAGS = frozenset({
+    "-q", "-qq", "--quiet", "-v", "--verbose", "--frozen", "--locked", "--no-sync", "--isolated", "--offline", "--refresh",
+    "--reinstall", "--no-project", "--active", "--exact", "--all-extras", "--all-groups", "--no-dev", "--dev", "--only-dev",
+    "--no-default-groups", "--all-packages", "--no-cache", "-n", "--no-config", "--no-progress", "--no-env-file",
+    "--no-build", "--no-binary", "--managed-python", "--no-managed-python", "--no-python-downloads", "-U", "--upgrade",
+    "--native-tls", "--no-editable",
+})
+_NPX_VALUE_FLAGS = frozenset({"-p", "--package"})
+_NPX_FLAGS = frozenset({"-y", "--yes", "--no", "--no-install", "-q", "--quiet", "--prefer-offline", "--offline", "--"})
+_RUNNER_FLAGS: dict[tuple[str, ...], tuple[frozenset[str], frozenset[str]]] = {
+    ("uvx",): (_UV_VALUE_FLAGS, _UV_FLAGS),
+    ("uv", "run"): (_UV_VALUE_FLAGS, _UV_FLAGS),
+    ("npx",): (_NPX_VALUE_FLAGS, _NPX_FLAGS),
+    ("npm", "exec"): (_NPX_VALUE_FLAGS, _NPX_FLAGS),
+    ("pnpm", "dlx"): (frozenset({"--package"}), frozenset({"-s", "--silent"})),
+    ("bunx",): (_NPX_VALUE_FLAGS, frozenset({"--bun", "--silent", "--verbose"})),
+    ("bun", "x"): (_NPX_VALUE_FLAGS, frozenset({"--bun", "--silent", "--verbose"})),
+}
+#: Runners that fetch a package by name, where `pytest@8.1` and `vitest@latest` are pytest and vitest.
+_FETCHING_RUNNERS = frozenset({("uvx",), ("npx",), ("npm", "exec"), ("pnpm", "dlx"), ("bunx",), ("bun", "x")})
+_VERSIONED = re.compile(r"^(@?[^@]+)@[^@/]*$")
+
+
+def _after_flags(argv: list[str], takes_value: frozenset[str], takes_none: frozenset[str]) -> list[str]:
+    """`argv` from its first word that is not one of these flags, or a value one of them takes."""
+    i = 0
+    while i < len(argv):
+        word = argv[i]
+        if word in takes_value:
+            i += 2
+        elif word in takes_none or word.partition("=")[0] in takes_value and "=" in word:
+            i += 1
+        else:
+            break
+    return argv[i:]
 
 
 _WINDOWS_PROGRAM = re.compile(r"\.(exe|cmd|bat)$", re.IGNORECASE)
@@ -3481,6 +3743,8 @@ _GIT_READ_SUBCOMMANDS = frozenset(
         "show-ref",
         "merge-base",
         "name-rev",
+        "rev-list",
+        "diff-tree",
         "for-each-ref",
         "count-objects",
         "check-ignore",
