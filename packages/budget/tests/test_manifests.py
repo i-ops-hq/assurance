@@ -134,7 +134,7 @@ def test_the_fast_read_finds_a_result_past_a_line_that_names_the_call(tmp_path: 
     ]
     path = tmp_path / "s.jsonl"
     path.write_text("\n".join(json.dumps(line) for line in lines) + "\n", encoding="utf-8")
-    assert transcript_changes(path, str(tmp_path)) == (False, changed_manifests(read_claude_code(path))) == (False, frozenset())
+    assert transcript_changes(path, str(tmp_path)) == (None, changed_manifests(read_claude_code(path))) == (None, frozenset())
 
 
 @pytest.mark.parametrize("command", [

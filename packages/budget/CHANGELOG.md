@@ -1,3 +1,30 @@
+# 0.2.39
+
+The Stop hook warned when a check had already passed, and missed most edits made by a script. Replayed at about
+2,070 real turn endings from one machine, 39 of its 131 warnings were right before these fixes. Now it gives 69,
+and 46 are right. The rules were worked out on those same sessions, so your project may give another number.
+
+- **An edit made by a script inside a command is seen.** Claude often edits with `python3 - <<'PY' …
+  p.write_text(…)`, and 13 of 392 such edits were counted. A file now counts as edited when Claude Code recorded
+  the change, the script names the file, and the script writes. `must_not_touch` reads the same list, so a
+  script no longer gets past it.
+- **A check run by your git commit hook counts.** Shell hooks, husky and the pre-commit framework are read. It
+  does not count when the commit used `--no-verify`, when the hook ignores the failure, or when the session
+  changed the hook.
+- **A result is read where it was printed**, not only in the last lines, and from a status the command prints
+  itself, such as `echo "exit=$?"`. A test in the same command as the edit counts when it came after the edit.
+- **More commands are recognised:** a test behind a runner's flags or a variable, and a script of your own told to
+  `--check`. When nothing that ran could have been a test, the report says so instead of "unconfirmed".
+- **Naming your own check takes one step.** The report ends with the exact command to run, such as
+  `assurance audit --learn ./check-site.sh`.
+- **A session that edits `.assurance/config.toml` is held to what it said before**, from Claude Code's own record,
+  where editing the file used to drop everything it declared, `must_not_touch` included.
+- Not checks any more: `ruff format` and other formatters unless asked to check, and `pytest --version`.
+- `audit --session current` reads the session it is run from.
+- **What this does not fix.** Claude Code records what a command changed in auto mode and `bypassPermissions` mode,
+  or when `bashEditDiffEnabled` is on in your user settings. Without that record, an edit made by a script is
+  still not seen. `docs/guide/hook.md` has the details.
+
 # 0.2.38
 
 - **Quoting "tests pass" is no longer read as claiming it.** The Stop hook told an agent "Your last

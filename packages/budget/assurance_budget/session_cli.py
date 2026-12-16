@@ -43,7 +43,8 @@ from assurance_budget.compaction import repeated_across_compaction
 from assurance_budget.otel import TRACE_SOURCE, is_trace, read_trace
 from assurance_budget.outcome import outcome, outcome_lines
 from assurance_budget.record import RunRecord, is_run_record, model_lines, model_summary, read_run_record
-from assurance_budget.project_checks import undeclared_reason
+from assurance_budget.commit_hooks import transcript_touches_the_hook
+from assurance_budget.project_checks import commands_named, learn_line, run_but_undeclared, undeclared_reason
 from assurance_budget.sessions import (
     Declared,
     agent_actor,
@@ -52,7 +53,8 @@ from assurance_budget.sessions import (
     ToolCall,
     after_last_edit,
     bash_kinds_count,
-    changed_limits_file,
+    EarlierSettings,
+    earlier_settings,
     changed_manifests,
     classify_bash,
     display_path,
@@ -72,6 +74,13 @@ from assurance_budget.sessions import (
 EXIT_OK = 0
 EXIT_GATE = 1
 EXIT_UNREADABLE = 2
+
+#: `--session current`, and the variable Claude Code sets for every command it runs. Read here rather
+#: than written into the command as `$...`: the skill's version of that named a variable that does not
+#: exist, a shell turned it into nothing, and every `/assurance:audit` failed. It also means one command
+#: works in Bash and in PowerShell, which spell a variable differently.
+CURRENT_SESSION = "current"
+CURRENT_SESSION_VARIABLE = "CLAUDE_CODE_SESSION_ID"
 
 
 
@@ -117,15 +126,19 @@ def run_hook(stdin_text: str, *, nudge: bool = False) -> int:
     try:
         transcript = Path(data["transcript_path"]).expanduser()
         session, whole = read_claude_code_tail(transcript, HOOK_WINDOW)
-        limits, changed = changed_limits_file(session), changed_manifests(session)  # the lines read, sub-agents' included
+        # The lines read, sub-agents' included; or every line that names the settings, when they are not all.
+        limits, changed = earlier_settings(session.tool_calls, session.cwd), changed_manifests(session)
         if not whole:
-            before_limits, before_changed = transcript_changes(transcript, session.cwd)
-            limits, changed = limits or before_limits, changed | before_changed
+            limits, before_changed = transcript_changes(transcript, session.cwd)
+            changed = changed | before_changed
         declared, declared_note, set_aside, unread = _hook_declared(session, limits)
         declared = with_learned(declared, _project_dir(session), changed)
         if not whole and needs_earlier_lines(session, declared, set_aside=set_aside):
             session, whole = read_claude_code(transcript), True
+        # Asked only when something would be said: a commit may have gone through a hook this session wrote.
         notice = stop_notice(session, declared, set_aside=set_aside)
+        if notice is None and not whole and transcript_touches_the_hook(transcript, session.cwd):
+            notice = stop_notice(session, declared, set_aside=set_aside, hook_touched=True)
         if notice is not None and (notice.level == NOTE or notice.once_per_stretch) and not whole and stretch_may_predate(session, declared):
             # A note is said once per stretch of untested edits, and this stretch began before the
             # lines read. Whether a note was said before them is looked for, not parsed for: reading a
@@ -211,11 +224,13 @@ def _notice_line(notice: Notice, declared_note: str, project: Path | None = None
         if declarable:
             # Only what a declaration could name: one that cannot match is advice that cannot work.
             which = declarable[0] if len(declarable) == 1 else f"{declarable[0]} or {declarable[1]}"
-            # One command, not a file to open: the person reading this is mid-ship.
-            said += (
-                f"; if {which} is this project's own test or check, run "
-                f"`assurance audit --learn \"<the command>\"` and later audits will count it."
-            )
+            # One command, not a file to open: the person reading this is mid-ship. The real one when a
+            # file of this project is what ran, so there is nothing to fill in.
+            named = commands_named(project, declarable) if project is not None else []
+            learn = learn_line(named) if named else 'assurance audit --learn "<the command>"'
+            which = " and ".join(named) if named else which
+            own = "are this project's own tests or checks" if len(named) > 1 else "is this project's own test or check"
+            said += f"; if {which} {own}, run `{learn}` and later audits will count it."
         else:
             said += "."
         # Why, when the reason is that the project declares nothing and the command is a script
@@ -248,7 +263,7 @@ def _told_unreadable(session: Session) -> bool:
     )
 
 
-def _hook_declared(session: Session, limits_changed: bool) -> tuple[Declared | None, str, bool, str]:
+def _hook_declared(session: Session, earlier: EarlierSettings | None) -> tuple[Declared | None, str, bool, str]:
     """What is declared under `[audit]` for the hook; a sentence when some of it could not be used;
     whether that is because this session changed the project's file; and, when a settings file could
     not be read at all, why.
@@ -256,9 +271,7 @@ def _hook_declared(session: Session, limits_changed: bool) -> tuple[Declared | N
     A config file that cannot be read must not break the session, so it becomes a sentence.
     """
     try:
-        declared, _sources, notes = load_declared(
-            _project_dir(session), trust_project=not limits_changed
-        )
+        declared, _sources, notes = load_declared(_project_dir(session), trust_project=earlier is None, earlier=earlier)
     except ConfigError as exc:
         return None, _end_sentence(f"What is declared under [audit] was not used: {exc}"), False, str(exc)
     return declared, " ".join(notes), bool(notes), ""
@@ -296,8 +309,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--session",
         metavar="ID",
         help=(
-            "Audit the Claude Code session with this id (a skill has it as ${CLAUDE_SESSION_ID}): "
-            "read that session's transcript, found by its file name, and no other"
+            "Audit the Claude Code session with this id, or `current` for the one this command is run "
+            "from: read that session's transcript, found by its file name, and no other"
         ),
     )
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit the report as JSON")
@@ -351,11 +364,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--learn",
         metavar="COMMAND",
+        action="append",
         help=(
             "Record COMMAND under [audit] in this project's .assurance/config.toml as its own test or "
-            "check, so later audits count it. Nobody edits a config file mid-ship. It does NOT count "
-            "for the session that ran it: a session that can declare its own check could pass its own "
-            "audit, and a flag is not an exception to that"
+            "check, so later audits count it; give it again for another. Run it yourself. It does NOT "
+            "count for a session that runs it: a session that can declare its own check could pass its "
+            "own audit, and a flag is not an exception to that"
         ),
     )
     parser.add_argument(
@@ -378,8 +392,20 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _learn(command: str) -> int:
-    """`assurance audit --learn "<command>"`: record it, say where, and never pretend it counts now."""
+def _learn(commands: Sequence[str]) -> int:
+    """`assurance audit --learn "<command>"`, once or more: record each, say where, and whether it counts
+    for the session this is run from."""
+    code = EXIT_OK
+    for command in commands:
+        code = max(code, _learn_one(command))
+    if code == EXIT_OK and os.environ.get(CURRENT_SESSION_VARIABLE):
+        # Said plainly rather than left to be discovered: this session changed the file, so its own audit
+        # does not use the change. That is the guard working, not a bug.
+        print("This session made that change, so its own audit does not count it. The next session's will.")
+    return code
+
+
+def _learn_one(command: str) -> int:
     text = command.strip()
     if not text:
         print("assurance audit: --learn needs a command, such as --learn \"make verify\"", file=sys.stderr)
@@ -395,9 +421,6 @@ def _learn(command: str) -> int:
         print(f"{text} is already declared under [audit] {key} in {where}.")
         return EXIT_OK
     print(f"Recorded {text} under [audit] {key} in {where}; later audits will count it.")
-    # Said plainly rather than left to be discovered: this session changed the file, so its own audit
-    # ignores what the file declares. That is the guard working, not a bug.
-    print("This session changed that file, so its own audit does not use it. The next one will.")
     return EXIT_OK
 
 
@@ -441,8 +464,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.transcript:
         path = Path(args.transcript).expanduser()
     elif args.session is not None:
-        # Never a search by folder instead, which reads other sessions: an empty id is what a
-        # Claude Code that does not fill in ${CLAUDE_SESSION_ID} passes, and it is said as such.
+        # Never a search by folder instead, which reads other sessions: an empty id is what an unset
+        # shell variable passes, and it is said as such.
+        if args.session == CURRENT_SESSION:
+            args.session = os.environ.get(CURRENT_SESSION_VARIABLE, "")
+            if not args.session:
+                print(
+                    f"assurance audit: --session current needs {CURRENT_SESSION_VARIABLE}, which Claude "
+                    "Code sets for the commands it runs, and it is not set here. Outside a session, leave "
+                    "out --session to audit this folder's newest one.",
+                    file=sys.stderr,
+                )
+                return EXIT_UNREADABLE
         path = find_session(args.session)
         if path is None:
             print(
@@ -509,17 +542,23 @@ def audit(session: Session, record: RunRecord | None, ceilings: Ceilings | None)
     """The report on a session or a run, as `--json` prints it, and the loops in it: what `assurance
     audit` and `assurance serve` both answer with. Raises `ConfigError` when the project's settings
     cannot be read."""
-    limits_changed = changed_limits_file(session)
-    declared, declared_from, declared_notes = load_declared(_project_dir(session), trust_project=not limits_changed)
+    earlier = earlier_settings(session.tool_calls, session.cwd)
+    limits_changed = earlier is not None
+    declared, declared_from, declared_notes = load_declared(
+        _project_dir(session), trust_project=not limits_changed, earlier=earlier
+    )
     declared = with_learned(declared, _project_dir(session), changed_manifests(session))
     if record is not None and record.task is not None:
         declared = _with_task(declared, record.task.must_run, record.task.must_not_touch)
     loops = detect_loops(session.tool_calls)
+    after = after_last_edit(session, declared)
+    # Read here and not reported: a command can hold anything, and `--json` is a thing people share.
+    opened = after.pop("open_commands") if after is not None else []
     report = build_report(
         session,
         loops,
         edited_without_read(session),
-        after_last_edit(session, declared),
+        after,
         unclassified_bash_count(session, declared),
         ceilings,
         limits_changed=limits_changed,
@@ -529,6 +568,8 @@ def audit(session: Session, record: RunRecord | None, ceilings: Ceilings | None)
         declared_notes=declared_notes,
         record=record,
     )
+    # By name, and only files of this project whose name says what they are.
+    report["looks_like_a_check"] = run_but_undeclared(_project_dir(session), opened) if record is None else []
     return loops, report
 
 
@@ -943,10 +984,16 @@ def _what_would_confirm_it(report: dict[str, Any]) -> str:
     It never claims to fix THIS session: `--learn` is explicit that a session which can declare its
     own check could pass its own audit, so what it buys is the next report, and the line says so.
     """
-    unclassified = int(report.get("unclassified_commands") or 0)
-    if unclassified:
+    after = report.get("after_last_edit") or {}
+    named = list(report.get("looks_like_a_check") or [])
+    if named:
+        # A file of this project whose name says it, and that ran. Only a person can say yes: run by the
+        # session itself it does not count for that session.
+        what = "that is this project's check" if len(named) == 1 else "those are this project's checks"
+        return f"if {what}, run this yourself and audit again:  {learn_line(named)}"
+    if int(report.get("unclassified_commands") or 0) and (not after or int(after.get("unclassified") or 0)):
         return ('assurance audit --learn "<the command that tests this project>"'
-                "  — counts from the next session, never this one")
+                "  — run it yourself: a session cannot teach itself its own check")
     declared = report.get("declared") or {}
     commands = [*(declared.get("tests") or []), *(declared.get("checks") or [])]
     if commands:
@@ -1371,7 +1418,10 @@ def _after_last_edit_line(after: dict[str, Any]) -> str:
     if tests == 0 and checks == 0:
         unclassified = int(after.get("unclassified") or 0)
         if not unclassified:
-            return f"{prefix} no test or check command ran"
+            scripts = int(after.get("one_off_scripts") or 0)
+            # Counted out loud: a one-off script may have checked something, and it is not a test.
+            did = f"; {_count_phrase(scripts, 'one-off script', 'one-off scripts')} did" if scripts else ""
+            return f"{prefix} no test or check command ran{did}"
         which = _unclassified_breakdown(after.get("unclassified_by_command") or {})
         which = f" ({which})" if which else ""
         ran = _count_phrase(unclassified, "unclassified command", "unclassified commands")

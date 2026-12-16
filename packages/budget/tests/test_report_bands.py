@@ -167,11 +167,11 @@ def test_the_fix_line_is_absent_when_there_is_nothing_true_to_say() -> None:
 def test_an_unclassified_command_is_told_to_learn_and_told_it_does_not_count_now() -> None:
     """`--learn` is explicit that a session able to declare its own check could pass its own audit.
 
-    So the line may not imply it fixes the report a reader is holding, and says which one it fixes.
+    So the line says whose command it is to run: yours, not the session's.
     """
     out = _rendered(SAMPLE)
     assert '→ assurance audit --learn "<the command that tests this project>"' in out
-    assert "counts from the next session, never this one" in out
+    assert "run it yourself: a session cannot teach itself its own check" in out
 
 
 def test_the_json_pointer_is_printed_only_when_it_stands_in_for_something() -> None:

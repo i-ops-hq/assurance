@@ -2,8 +2,8 @@
 
 Without a path, the audit finds this folder's newest session by reading the start of each newer
 transcript under `~/.claude/projects` to learn which folder it was recorded in, other sessions'
-transcripts included. A skill knows its own session's id (`${CLAUDE_SESSION_ID}`), and with it the
-audit opens one file, found by its name.
+transcripts included. Claude Code gives each command it runs the session's id, which is what
+`--session current` reads, and with it the audit opens one file, found by its name.
 """
 
 from __future__ import annotations
@@ -137,3 +137,22 @@ def test_session_names_the_transcript_so_a_path_or_demo_beside_it_is_an_error(
     with pytest.raises(SystemExit) as exc:
         main(["--session", MINE, *extra])
     assert exc.value.code == 2
+
+
+def test_current_is_the_session_claude_code_names(
+    projects: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Not the newest in the folder, which `projects` makes a different one on purpose."""
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", MINE)
+    assert main(["--session", "current"]) == 0
+    out = capsys.readouterr().out
+    assert MINE[:8] in out and SAME_FOLDER[:8] not in out
+
+
+def test_current_outside_a_session_says_so_and_reads_nothing_else(
+    projects: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    assert main(["--session", "current"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == "" and "CLAUDE_CODE_SESSION_ID" in captured.err

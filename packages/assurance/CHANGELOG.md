@@ -1,3 +1,12 @@
+# 0.1.48
+
+- **Pins the batch above:** budget 0.2.39, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.
+- **The plugin's one command works.** From 0.1.39 to 0.1.47, `/assurance:audit` passed an empty session id and
+  stopped with an error. It now names the session it is run from, and a test runs the command the skill gives.
+- **The Stop hook sees edits made by a script inside a command**, which is how Claude makes many of them in auto
+  mode, and knows when a commit hook already ran your checks. Most of what it used to get wrong was one of these.
+- The details, the figures and what is still not seen are in budget 0.2.39.
+
 # 0.1.47
 
 - **Pins the batch above:** budget 0.2.38, cli 0.6.12, deps 0.2.5, authority 0.1.5, reach 0.1.2.

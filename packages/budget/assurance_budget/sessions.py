@@ -164,7 +164,7 @@ _NPM_WRITE_SUBCOMMANDS = frozenset(
 _LABEL_MAX = 60
 # Leading keywords that introduce a following command in the same segment (`do pytest`).
 _LEADING_CONTROL = frozenset({"do", "then", "else", "elif"})
-_WRAPPER_NO_ARG = frozenset({"time", "sudo", "command", "exec", "xargs", "env"})
+_WRAPPER_NO_ARG = frozenset({"time", "sudo", "command", "exec", "xargs", "env", "nohup"})
 _RUNNER_PREFIXES: tuple[tuple[str, ...], ...] = (
     ("pnpm", "exec"),
     ("pnpm", "dlx"),
@@ -284,9 +284,7 @@ def changed_paths_in_project(call: ToolCall, cwd: str) -> tuple[str, ...]:
         path = _call_path(call)
         return (display_path(path, cwd),) if path is not None and Place(cwd).within(path) else ()
     if call.name in _SHELL_TOOLS:
-        command = shell_command(call)
-        targets = bash_edit_targets(command, cwd, call.cwd) if command is not None else None
-        return tuple(dict.fromkeys(display_path(target, cwd) for target in targets or () if target))
+        return tuple(dict.fromkeys(display_path(target, cwd) for target in shell_edit_targets(call, cwd) or () if target))
     return ()
 
 
@@ -539,6 +537,21 @@ _READ_PREFIXES: tuple[tuple[str, ...], ...] = (
     ("realpath",),
     ("dirname",),
     ("basename",),
+    ("base64",),
+    ("comm",),
+    ("tac",),
+    ("join",),
+    ("paste",),
+    ("seq",),
+    ("fold",),
+    ("column",),
+    ("rev",),
+    ("strings",),
+    ("hexdump",),
+    ("cksum",),
+    ("sha1sum",),
+    ("md5",),
+    ("sw_vers",),
     ("sha256sum",),
     ("shasum",),
     ("md5sum",),
@@ -579,6 +592,13 @@ class ToolCall:
     after: str | None = None
     """For an Edit or Write: the file as it was left; None when the transcript does not say."""
     """The line of the transcript that made the call, counted from the first line read."""
+    wrote: tuple[str, ...] = ()
+    """For a shell command: the repository files that changed while it ran (`bashEditDiff`), whether it
+    changed them or something else did at the same moment. Never evidence by itself. Empty when it was
+    not recorded, which says nothing: it is kept in auto mode and `bypassPermissions` mode, or when the user's
+    settings ask for it, and Claude Code calls it best effort."""
+    created: tuple[str, ...] = ()
+    """Those of `wrote` that were not there before."""
     exit_known: bool | None = None
     """Whether `error` is the command's exit status. None leaves it to the tool: Bash's is, the
     PowerShell tool's is not known to be. A run record says so itself, per command."""
@@ -930,11 +950,12 @@ def transcript_changed_limits_file(path: Path, cwd: str) -> bool:
     """`changed_limits_file` over a whole transcript, reading only the lines that can decide it.
 
     A write to the limits file names it, whether as a path or as the target of a command, because
-    nothing is expanded. So only the lines that contain `config.toml` are read, together with the
+    nothing is expanded; `--learn` writes it and names no path. So only the lines that contain one of
+    those are read, together with the
     result of each tool call on them, which says whether that call failed. The answer is the one a
     full read gives; the cost is those lines, not the transcript.
     """
-    session = _calls_naming(Path(path), cwd, (b"config.toml",))
+    session = _calls_naming(Path(path), cwd, (b"config.toml", b"--learn"))
     return session is not None and changed_limits_file(session)
 
 
@@ -955,12 +976,13 @@ def transcript_has_note(path: Path) -> bool:
     )
 
 
-def transcript_changes(path: Path, cwd: str) -> tuple[bool, frozenset[str]]:
-    """`changed_limits_file` and `changed_manifests` over a whole transcript and its sub-agents', in one
+def transcript_changes(path: Path, cwd: str) -> tuple[EarlierSettings | None, frozenset[str]]:
+    """`earlier_settings` and `changed_manifests` over a whole transcript and its sub-agents', in one
     read of each, as `transcript_changed_limits_file` reads it: what the hook needs of the lines before
     its window. A sub-agent's change is the session's change."""
-    needles = (b"config.toml", b"npm pkg", b"set-script", *(name.encode() for name in MANIFESTS))
-    limits, changed = False, frozenset[str]()
+    needles = (b"config.toml", b"--learn", b"npm pkg", b"set-script", *(name.encode() for name in MANIFESTS))
+    calls: list[ToolCall] = []
+    changed = frozenset[str]()
     folder = Path(path).with_suffix("") / "subagents"
     for transcript in [Path(path), *(sorted(folder.glob("agent-*.jsonl")) if folder.is_dir() else [])]:
         try:
@@ -970,9 +992,9 @@ def transcript_changes(path: Path, cwd: str) -> tuple[bool, frozenset[str]]:
                 raise
             continue  # a sub-agent's transcript that cannot be read: as `with_subagents` leaves it
         if session is not None:
-            limits = limits or changed_limits_file(session)
+            calls.extend(session.tool_calls)
             changed = changed | changed_manifests(session)
-    return limits, changed
+    return earlier_settings(calls, cwd), changed
 
 
 def _calls_naming(target: Path, cwd: str, needles: tuple[bytes, ...]) -> Session | None:
@@ -1085,11 +1107,24 @@ def _written(result: Any) -> tuple[str | None, str | None] | None:
     return before, after
 
 
+def _shell_wrote(result: Any) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    """What a shell command changed and what of that it created, from Claude Code's own record of it."""
+    diff = result.get("bashEditDiff") if isinstance(result, dict) else None
+    if not isinstance(diff, dict):
+        return None
+    shown = [one for one in diff.get("files") or [] if isinstance(one, dict) and isinstance(one.get("filePath"), str)]
+    listed = [path for path in diff.get("changedFiles") or [] if isinstance(path, str)]
+    made = [path for path in diff.get("createdFiles") or [] if isinstance(path, str)]
+    made += [one["filePath"] for one in shown if one.get("created") is True]
+    return tuple(dict.fromkeys([*listed, *(one["filePath"] for one in shown)])), tuple(dict.fromkeys(made))
+
+
 def _parse_lines(raw_lines: list[str], target: Path, cwd: str = "") -> Session:
     pending: dict[str, dict[str, Any]] = {}
     order: list[str] = []
     results: dict[str, tuple[bool, str, bool]] = {}  # error, text, refused
     contents: dict[str, tuple[str | None, str | None]] = {}  # before, after, for an Edit or Write
+    shell: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {}  # wrote, created, for a shell command
     session_id = ""
     started: float | None = None
     ended: float | None = None
@@ -1253,6 +1288,9 @@ def _parse_lines(raw_lines: list[str], target: Path, cwd: str = "") -> Session:
                     results[tool_id] = (is_error, text, _refused(record, is_error, text))
                     if written is not None and not is_error:
                         contents[tool_id] = written
+                    changed_by_shell = _shell_wrote(record.get("toolUseResult"))
+                    if changed_by_shell is not None:  # a command that failed may still have changed files
+                        shell[tool_id] = changed_by_shell
                 else:
                     unmatched_results += 1
             if saw_result:
@@ -1298,6 +1336,8 @@ def _parse_lines(raw_lines: list[str], target: Path, cwd: str = "") -> Session:
                     seq=int(meta.get("seq", -1)),
                     before=contents.get(tool_id, (None, None))[0],
                     after=contents.get(tool_id, (None, None))[1],
+                    wrote=shell.get(tool_id, ((), ()))[0],
+                    created=shell.get(tool_id, ((), ()))[1],
                 )
             )
         else:
@@ -1516,6 +1556,12 @@ def changes_limits_file(call: ToolCall, cwd: str) -> bool:
         command = shell_command(call)
         if command is None or call.refused:
             return False
+        if "config.toml" in command and any(_is_session_limits_file(path, cwd) for path in call.wrote):
+            # A script that rewrites it has no write target to read: `python - <<'EOF'`. It takes both, the
+            # name in the command and the file in the record. The record lists what changed WHILE the
+            # command ran, so on its own it blamed one session for a file another had just created in the
+            # same folder, and Claude Code's docs say not to enforce a policy with it.
+            return True
         # A write target is compared as written, never expanded, so a command that writes the limits
         # file names it; the shell parser is only needed for the ones that do. The exception is
         # `assurance audit --learn`, which writes that file and names no path at all -- and this fast
@@ -1524,6 +1570,71 @@ def changes_limits_file(call: ToolCall, cwd: str) -> bool:
             return False
         return _bash_writes_session_limits(command, cwd, call.cwd)
     return False
+
+
+@dataclass(frozen=True)
+class EarlierSettings:
+    """The project's `.assurance/config.toml` as it was before a session first changed it."""
+
+    known: bool
+    before: str | None = None
+    """Its text, "" when the session created it. None when every change was one `--learn` could have made:
+    then it is the file on disk less `learned`."""
+    learned: tuple[str, ...] = ()
+    """Commands the session taught it before that point."""
+
+
+def earlier_settings(calls: Iterable[ToolCall], cwd: str) -> EarlierSettings | None:
+    """What these calls say the settings were before the first of them that changed them; None when none
+    did, and not `known` when the record does not say.
+
+    Read from what Claude Code recorded and never from git: the agent being audited can write a commit
+    with any date on it, and cannot write what its harness found on disk. Nothing it did to the file
+    after its first change matters, so a rule it removed still holds, and one it added does not count.
+    """
+    changes = [call for call in calls if changes_limits_file(call, cwd)]
+    if not changes:
+        return None
+    if all(call.at is not None for call in changes):
+        changes.sort(key=lambda call: call.at or 0.0)  # a sub-agent's are read after the session's own
+    learned: list[str] = []
+    for call in changes:
+        if call.name in _CHANGE_TOOLS and call.before is not None:
+            return EarlierSettings(True, call.before, tuple(learned))
+        if any(_is_session_limits_file(path, cwd) for path in call.created):
+            return EarlierSettings(True, "", ())
+        taught = _taught(call, cwd) if call.name in _SHELL_TOOLS else None
+        if taught is None:
+            return EarlierSettings(False)
+        learned.extend(taught)
+    return EarlierSettings(True, None, tuple(learned))
+
+
+def _taught(call: ToolCall, cwd: str) -> list[str] | None:
+    """The commands this call recorded with `--learn`, when that is all it did to the settings and each
+    is written out; None when it changed them another way, or a variable hides what it recorded."""
+    command = shell_command(call) or ""
+    try:
+        segments = split_shell_segments(strip_heredoc_bodies(command))
+        hidden = [sub for sub in command_substitutions(strip_heredoc_bodies(command)) if "--learn" in sub]
+    except ValueError:
+        return None
+    if hidden:
+        return None
+    found: list[str] = []
+    place = Place(cwd, "", call.cwd)
+    for tokens, argv in place.walk(segments):
+        if _learns_a_command(argv or tokens):
+            for i, word in enumerate(argv):
+                value = argv[i + 1] if word == "--learn" and i + 1 < len(argv) else word.partition("=")[2] if word.startswith("--learn=") else None
+                if value is None:
+                    continue
+                if not value.strip() or "$" in value or "`" in value:
+                    return None
+                found.append(value.strip())
+        elif any(_is_session_limits_file(where, cwd) for target in _write_targets(tokens) if (where := place.resolve(target)) is not None):
+            return None
+    return found or None
 
 
 def _bash_writes_session_limits(command: str, cwd: str, start: str = "") -> bool:
@@ -1537,12 +1648,19 @@ def _bash_writes_session_limits(command: str, cwd: str, start: str = "") -> bool
     place = Place(cwd, "", start)
     for tokens, argv in place.walk(segments):
         if _learns_a_command(argv or tokens):
-            return True
+            where = place.resolve(_LIMITS_FILE_SUFFIX)  # it writes the settings of the folder it is run in
+            if where is None or _is_session_limits_file(where, cwd):
+                return True
         for target in _write_targets(tokens):
             where = place.resolve(target)
             if where is not None and _is_session_limits_file(where, cwd):
                 return True
-    return False
+    return any("--learn" in sub and _bash_writes_session_limits(sub, cwd, start) for sub in command_substitutions(stripped))
+
+
+#: Programs that look through text holding `assurance … --learn` and do not run it. `echo` and `printf` are
+#: not here: `echo "assurance audit --learn x" | sh` runs it.
+_ONLY_READS_THE_WORDS = frozenset({"grep", "egrep", "fgrep", "rg", "ugrep", "ag", "git", "gh", "cat", "head", "tail", "sed", "awk", "diff", "wc"})
 
 
 def _learns_a_command(argv: list[str]) -> bool:
@@ -1553,13 +1671,17 @@ def _learns_a_command(argv: list[str]) -> bool:
     `load_declared` distrusts a project config the session changed. A flag is not an exception to
     that guard.
 
-    Matched loosely on purpose: any segment mentioning both `assurance` and `--learn` counts. Over-
-    detecting makes a session distrust its own config, which is the harmless direction; under-
-    detecting hands an agent a way to pass its own audit.
+    Matched loosely, because under-detecting hands an agent a way to pass its own audit: any segment
+    naming both `assurance` and `--learn` counts, unless what it runs is known to be something else.
+    This said over-detecting was "the harmless direction". It was not. `grep -- --learn` over this
+    tool's source counted as teaching it a check, and the checks the project really declares were
+    thrown away for the whole session.
     """
+    if argv and argv[0] in ("bash", "sh", "zsh") and any("--learn" in tok and "assurance" in tok for tok in argv):
+        return True  # `bash -c "assurance audit --learn …"`: one word that holds the whole command
     if not any(tok == "--learn" or tok.startswith("--learn=") for tok in argv):
         return False
-    return any("assurance" in tok for tok in argv)
+    return any("assurance" in tok for tok in argv) and argv[0] not in _ONLY_READS_THE_WORDS
 
 
 def _is_absolute_path_token(path: str) -> bool:
@@ -1670,10 +1792,10 @@ def edited_without_read(session: Session) -> list[str]:
         if command is not None:
             if not call.error and not call.refused:
                 known_paths.update(bash_read_targets(command, session.cwd, call.cwd))
-                # `bash_edit_targets` gives `""` for a command that rewrote the tree without naming
+                # `shell_edit_targets` gives `""` for a command that rewrote the tree without naming
                 # the files (`patch`, `git checkout -- .`). That is "something changed, we cannot
                 # say what", which makes no file known, so it is dropped rather than added.
-                known_paths.update(p for p in bash_edit_targets(command, session.cwd, call.cwd) or () if p)
+                known_paths.update(p for p in shell_edit_targets(call, session.cwd) or () if p)
             continue
         if call.name in _WRITE_TOOLS:
             if call.error:
@@ -1711,10 +1833,7 @@ def edited_paths(call: ToolCall, cwd: str) -> list[str]:
         path = _call_path(call)
         return [path] if path is not None and project.holds(path) else []
     if call.name in _SHELL_TOOLS:
-        command = shell_command(call)
-        if command is None:
-            return []
-        targets = bash_edit_targets(command, cwd, call.cwd)
+        targets = shell_edit_targets(call, cwd)
         if targets is None:
             return []
         # An empty target means "something in the project, name unknown": `git apply`, a tree rewrite.
@@ -1728,9 +1847,11 @@ def after_last_edit(session: Session, declared: Declared | None = None) -> dict[
     Returns `None` when the session has no such edits inside `cwd`. Scratch edits outside `cwd`
     do not restart the clock; they are counted as `outside_cwd_edits`.
 
-    Shell commands after the edit that could not be classified are counted too (`unclassified`,
-    `unclassified_by_command`). A project's own check script is one of them, so "no test or check
-    ran" is only true when this count is zero; otherwise none that was recognised did.
+    Shell commands after the edit that could have been the project's own check and could not be
+    classified are counted too (`unclassified`, `unclassified_by_command`), so "no test or check ran" is
+    only true when this count is zero; otherwise none that was recognised did. One that cannot have been
+    it (`could_be_the_test`) is not counted there. Those that were scripts written for one use are
+    `one_off_scripts`.
     """
     last_i: int | None = None
     last_at: float | None = None
@@ -1753,8 +1874,7 @@ def after_last_edit(session: Session, declared: Declared | None = None) -> dict[
             # `sed -i`, `> file`, `tee`, `cp`, `git apply`, `Set-Content` … change files as surely
             # as Edit does, and Claude Code is allowed to edit that way. Only changes inside the
             # project count.
-            command = shell_command(call)
-            targets = bash_edit_targets(command, session.cwd, call.cwd) if command is not None else None
+            targets = shell_edit_targets(call, session.cwd)
             if targets is not None and any(not target or project.holds(target) for target in targets):
                 last_i, last_at, last_by = i, call.at, call.name
                 break
@@ -1779,11 +1899,22 @@ def after_last_edit(session: Session, declared: Declared | None = None) -> dict[
     scans = 0
     test_runs: list[dict[str, Any]] = []
     check_runs: list[dict[str, Any]] = []
-    for call in session.tool_calls[last_i + 1 :]:
+    from assurance_budget.commit_hooks import CommitHook  # which reads this module
+
+    hook = CommitHook(session.tool_calls, session.cwd, declared)
+    for index, call in enumerate(session.tool_calls[last_i:], start=last_i):
         if call.name not in _SHELL_TOOLS or call.refused:
             continue
         command = shell_command(call)
         if command is None:
+            continue
+        # The edit's own command is read too, for what it ran after the edit.
+        own = last_edit_part(call, session.cwd) if index == last_i else -1
+        went_through = hook.passed(call, command)
+        if went_through is not None and went_through[0] > own:
+            checks += 1
+            check_runs.append({"command": str(call.input.get("command")), "label": went_through[1], "failed": False, "outcome": "passed"})
+        if index == last_i and not verifies_after_its_own_edit(call, session.cwd, declared):
             continue
         exit_known = exit_status_is_reported(call)
         typed = str(call.input.get("command"))
@@ -1823,7 +1954,8 @@ def after_last_edit(session: Session, declared: Declared | None = None) -> dict[
                     "outcome": outcome,
                 }
             )
-    unclassified = _unclassified_counts(session.tool_calls[last_i + 1 :], declared)
+    after = session.tool_calls[last_i + 1 :]
+    unclassified = possible_tests(after, declared)
     return {
         "at": last_at,
         "by": last_by,
@@ -1841,6 +1973,8 @@ def after_last_edit(session: Session, declared: Declared | None = None) -> dict[
         "check_labels": _group_test_labels(check_runs),
         "unclassified": sum(unclassified.values()),
         "unclassified_by_command": dict(unclassified),
+        "one_off_scripts": one_off_scripts(after, declared),
+        "open_commands": [list(argv) for argv, _ in open_commands(after, declared).most_common()],
         "outside_cwd_edits": outside,
     }
 
@@ -1872,7 +2006,14 @@ def outcome_of_test_run(
         return "empty"  # pytest exits 5 and jest 1 when nothing ran: the exit is the emptiness, not a failure
     if visible:
         return "failed" if error else "passed"
-    return _unless_flagged(_runner_summary(result_tail, _cut_from_the_end(command, declared)), error, exit_known)
+    told = _told_exit(command, "test", result_tail, declared)
+    if told == "failed":
+        return told
+    summary = _runner_summary(
+        result_tail, _cut_from_the_end(command, declared),
+        anywhere=len(result_tail) < _RESULT_TAIL_CHARS and _prints_only_its_runs(command, declared),
+    )
+    return _unless_flagged(_agreed(told, summary), error, exit_known)
 
 
 #: What runners print when a run found nothing to run: the whole run, never one package of it.
@@ -2081,7 +2222,107 @@ def outcome_of_check_run(
     """
     if exit_known and _exit_is_visible(command, "check", declared):
         return "failed" if error else "passed"
-    return _unless_flagged(_check_summary(result_tail), error, exit_known)
+    told = _told_exit(command, "check", result_tail, declared)
+    if told == "failed":
+        return told
+    summary = _check_summary(
+        result_tail, anywhere=len(result_tail) < _RESULT_TAIL_CHARS and _prints_only_its_runs(command, declared)
+    )
+    return _unless_flagged(_agreed(told, summary), error, exit_known)
+
+
+def _agreed(told: str | None, summary: str | None) -> str | None:
+    """What the printed exit status and the runner's own summary say together: a failure in either is a
+    failure, since a run can exit 0 over a failure (`|| true`) and a summary can predate a later crash."""
+    return "failed" if "failed" in (told, summary) else told or summary
+
+
+#: `$?` or the first of a pipeline's statuses, as a command prints it: `echo "exit=$?"`.
+_STATUS = re.compile(r"\$\?|\$\{PIPESTATUS\[0\]\}|\$\{pipestatus\[1\]\}")
+
+
+def _told_exit(command: str, kind: BashKind, text: str, declared: Declared | None = None) -> str | None:
+    """`passed` or `failed` when the command printed its run's exit status, else None.
+
+    `pytest > out.txt 2>&1; echo "exit=$?"; tail -3 out.txt` exits with tail's status, and prints pytest's.
+    That is the surest result there is, and it works for a runner nobody has heard of. Each run of `kind`
+    must be followed directly by the words that print its status. All 0 is a pass and none 0 a failure; a
+    mix says neither, because a run broken on purpose and then restored prints both. After a pipe `$?` is
+    the last program's, so there only `${PIPESTATUS[0]}` is the run's. When the start of the output is
+    missing, a status may be too, and nothing is read.
+    """
+    if len(text) >= _RESULT_TAIL_CHARS:
+        return None
+    try:
+        segments, separators = shell_pipeline(command)
+    except ValueError:
+        return None
+    runs = [i for i, seg in enumerate(segments) if seg and _classify_segment(seg, declared) == kind]
+    results: list[str] = []
+    for i in runs:
+        end = i
+        while end < len(separators) and separators[end] == "|":
+            end += 1
+        says = next((seg for seg in segments[end + 1 :] if seg), [])
+        if says[:1] not in (["echo"], ["printf"]) or (end < len(separators) and separators[end] == "||"):
+            return None
+        words = " ".join(word for word in says[1:] if word not in ("-e", "-n", "-ne"))
+        status = _STATUS.search(words)
+        if status is None or (end > i) != (status.group(0) != "$?") or (i and separators[i - 1] == "|"):
+            return None
+        # What it prints, with the number where the status was. Any other variable may be anything.
+        before = re.split(r"[$`%\\]", words[: status.start()])[-1]
+        before = re.sub(r"^(?:\{\w+\}|\([^)]*\)|\w+)", "", before) if before != words[: status.start()] else before
+        if not before.strip():
+            return None  # a bare number could be any number in the output
+        found = re.findall(re.escape(before) + r"(\d+)\b", text)
+        if not found:
+            return None
+        results.extend(found)
+    clean = {number == "0" for number in results}
+    return None if len(clean) != 1 else "passed" if True in clean else "failed"
+
+
+def _prints_only_its_runs(command: str, declared: Declared | None = None) -> bool:
+    """Whether a runner's summary anywhere in the output can only be from this command's runs.
+
+    A summary used to count only in the last lines, because text above could be an old log. It can when
+    the command prints a file it did not write, history, or a script's own words, so that is what is asked.
+    """
+    try:
+        segments, separators = shell_pipeline(command)
+    except ValueError:
+        return False
+    written = {target for seg in segments for target in _write_targets(seg)}
+    for i, seg in enumerate(segments):
+        if not seg or (i and separators[i - 1] == "|"):
+            continue  # what a pipe feeds prints what came through it
+        argv = _strip_git_globals(_normalise_argv(_drop_redirections(seg)) or [])
+        if not argv or _classify_segment(seg, declared) in ("test", "check", "write", "neutral"):
+            continue
+        if argv[0] in ("echo", "printf"):
+            if _PYTEST_SUMMARY.search(" ".join(argv)) or "$(" in " ".join(argv) and not any(name in " ".join(argv) for name in written):
+                return False
+            continue
+        if argv[0] in _SAYS_NOTHING_OF_RUNS or tuple(argv[:2]) in _SAYS_NOTHING_OF_RUNS_2:
+            continue
+        if argv[0] == "git" and _NAMES_ONLY & set(argv):
+            continue
+        files = [word for word in argv[1:] if not word.startswith("-") and not word.isdigit()]
+        if argv[0] in ("cat", "tail", "head", "grep", "sed", "awk") and files and files[-1] in written:
+            continue
+        return False
+    return True
+
+
+#: Programs whose output cannot hold a test runner's summary of some other run.
+_SAYS_NOTHING_OF_RUNS = frozenset({
+    "ls", "pwd", "date", "wc", "du", "df", "which", "stat", "cmp", "shasum", "sha256sum", "md5", "mkdir", "rm", "cp", "mv",
+    "find", "sort", "uname", "whoami", "hostname", "basename", "dirname", "realpath", "kill", "pkill", "sleep",
+})
+_SAYS_NOTHING_OF_RUNS_2 = frozenset({("git", "status"), ("git", "rev-parse"), ("git", "branch"), ("git", "add"), ("git", "ls-files")})
+#: Flags that leave `git log`, `git diff` and `git show` printing names and counts, not text.
+_NAMES_ONLY = frozenset({"--stat", "--name-only", "--name-status", "--oneline", "--shortstat", "--numstat", "--quiet"})
 
 
 def _unless_flagged(summary: str | None, error: bool, exit_known: bool) -> str:
@@ -2162,7 +2403,22 @@ class _Run:
     clean: bool = False  # the runner said, in so many words, that nothing failed
 
 
-def _runner_summary(text: str, cut_from_the_end: bool = False) -> str | None:
+#: A whole line that is pytest's summary and nothing else: `== 3 passed, 1 skipped in 0.42s ==`.
+_PYTEST_LINE = re.compile(r"^(?:=+ )?\d+ \w+(?:, \d+ \w+)* in [\d.]+s(?: \([\d:]+\))?(?: =+)?$")
+
+
+#: pytest's summary is its last line, so it is looked for here unless nothing else could have printed it.
+_LAST_LINES = 6
+
+
+def _runner_summary(text: str, cut_from_the_end: bool = False, anywhere: bool = False) -> str | None:
+    """`_read_runs` over the last lines for pytest, and over all of them when that says nothing and
+    `anywhere` says that nothing else in the command could have printed a summary."""
+    found = _read_runs(text, cut_from_the_end, _LAST_LINES)
+    return found if found is not None or not anywhere else _read_runs(text, cut_from_the_end, None)
+
+
+def _read_runs(text: str, cut_from_the_end: bool, last: int | None) -> str | None:
     """`failed` or `passed` from test-runner summaries in the output, or None when it cannot tell.
 
     Read only from what a runner prints as its summary: pytest's last line, and the formats of jest,
@@ -2178,7 +2434,9 @@ def _runner_summary(text: str, cut_from_the_end: bool = False) -> str | None:
     cargo: _Run | None = None
     bun_run: _Run | None = None
     bun = any(_BUN_FOOTER.search(ln) for ln in lines)
-    for line in lines[-6:]:
+    for at, line in enumerate(lines):
+        if at < len(lines) - _LAST_LINES and (last is not None or not _PYTEST_LINE.match(line)):
+            continue
         if _PYTEST_SUMMARY.search(line) and not line.startswith("test result:"):
             run = _Run()
             for number, word in _COUNT.findall(line):
@@ -2319,12 +2577,24 @@ _CHECK_FAILED = (
 )
 
 
-def _check_summary(text: str) -> str | None:
-    """`failed` or `passed` from what a linter or type checker printed last, or None."""
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+#: A project's own check that counts: `===== 22 passed, 0 failed =====`. Both numbers, or it is not one.
+_COUNTED = re.compile(r"^\W*(\d+) (?:checks? )?(?:passed|ok),? +(\d+) failed\b[^\w]*$", re.I)
+#: A loop's label before a checker's line: `  budget   Success: no issues found in 22 source files`.
+_LABELLED = re.compile(r"^[\w./-]{1,40}:?\s+(?=Success: no issues|All checks passed!|Found \d+ error)")
+
+
+def _check_summary(text: str, anywhere: bool = False) -> str | None:
+    """`failed` or `passed` from what a linter, a type checker or a check that counts printed, or None.
+    Passing words are believed in the last lines, and above them only when `anywhere` says nothing else in
+    the command could have printed them. A failure is believed wherever it is."""
+    lines = [_LABELLED.sub("", ln.strip()) for ln in text.splitlines() if ln.strip()]
+    counted = [(at, match) for at, ln in enumerate(lines) if (match := _COUNTED.match(ln))]
     if any(p.search(ln) for ln in lines for p in _CHECK_FAILED):
         return "failed"
-    if any(p.search(ln) for ln in lines[-3:] for p in _CHECK_PASSED):
+    if any(int(match.group(2)) for _, match in counted):
+        return "failed" if all(int(match.group(2)) for _, match in counted) else None  # broken, then restored
+    kept = 0 if anywhere else max(0, len(lines) - 3)
+    if any(p.search(ln) for ln in lines[kept:] for p in _CHECK_PASSED) or any(at >= kept and int(m.group(1)) for at, m in counted):
         return "passed"
     return None
 
@@ -2422,6 +2692,99 @@ def bash_edits_project(command: str, cwd: str, start: str = "") -> bool:
     return bash_edit_targets(command, cwd, start) is not None
 
 
+class _Target(str):
+    """A file a command changed, and which part of the command changed it."""
+
+    part: int = -1
+
+
+def _target(path: str, part: int) -> _Target:
+    target = _Target(path)
+    target.part = part
+    return target
+
+
+def last_edit_part(call: ToolCall, cwd: str) -> int:
+    """Which part of a shell command made its last change to the project's files; -1 when it made none."""
+    return max((target.part for target in shell_edit_targets(call, cwd) or () if isinstance(target, _Target)), default=-1)
+
+
+def verifies_after_its_own_edit(call: ToolCall, cwd: str, declared: Declared | None = None) -> bool:
+    """`sed -i … src/a.py && pytest -q`: a command that changed the project's code and then ran its test.
+
+    Commands were read whole, as an edit or as a test, and one that was both was an edit. So the test in
+    it was never seen, and "no test or check ran" was said over 32 that had just passed.
+    """
+    command, edited = shell_command(call), last_edit_part(call, cwd)
+    if command is None or edited < 0 or runs_elsewhere(command, cwd, declared, call.cwd):
+        return False
+    return any(
+        _classify_segment(tokens, declared) in ("test", "check") for tokens in shell_segments(command)[edited + 1 :]
+    )
+
+
+def shell_edit_targets(call: ToolCall, cwd: str) -> tuple[str, ...] | None:
+    """The files inside the session's folder a shell call changed: what its words say (`bash_edit_targets`),
+    and what a script inside it wrote (`_written_by_a_script`)."""
+    command = shell_command(call)
+    if command is None:
+        return None
+    return (*(bash_edit_targets(command, cwd, call.cwd) or ()), *_written_by_a_script(call, command, cwd)) or None
+
+
+#: What writes, moves or deletes a file, in the languages an inline script is written in.
+_SCRIPT_WRITES = re.compile(
+    r"write_text|write_bytes|\.write(?:lines)?\(|\.dump\(|\bopen\([^()]*(?:\([^()]*\)[^()]*)*,\s*(?:mode\s*=\s*)?['\"][rb]*[wax+]"
+    r"|writeFile|appendFile|createWriteStream|File\.(?:write|open)|file_put_contents|\bput\("
+    r"|\.(?:rename|replace|unlink|touch)\(|\bos\.remove\(|\bshutil\.|\bfileinput\b"
+)
+
+
+def _written_by_a_script(call: ToolCall, command: str, cwd: str) -> tuple[str, ...]:
+    """The files `python3 - <<'PY' … p.write_text(…)` changed. Its own words do not say: a path can be built
+    out of anything. So three things have to agree: Claude Code recorded that the file changed while the
+    command ran (`ToolCall.wrote`), the script names the file, and the script writes. The record alone is
+    not enough, because another session may change a file at that moment, and it would be blamed on this one.
+
+    Measured 2026-12-15 over 681 changes to project code in real sessions: 392 were made this way, and 13
+    of those were seen.
+    """
+    if not call.wrote:
+        return ()
+    text, part = inline_programs(command)
+    if not _SCRIPT_WRITES.search(text):
+        return ()
+    project = Place(cwd)
+    found = []
+    for path in call.wrote:
+        name = re.split(r"[\\/]", path)[-1]
+        if name and project.within(path) and re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", text):
+            found.append(_target(_norm_path(path, cwd), part))
+    return tuple(found)
+
+
+def inline_programs(command: str) -> tuple[str, int]:
+    """The text of every script `command` carries and runs, and which part of it runs the last; "" and -1
+    when it carries none."""
+    try:
+        segments = split_shell_segments(strip_heredoc_bodies(command))
+    except ValueError:
+        return "", -1
+    programs: list[str] = []
+    saved: set[str] = set()  # `cat > /tmp/edit.py <<'PY' … PY; python3 /tmp/edit.py`: written, then run
+    part = -1
+    for index, tokens in enumerate(segments):
+        argv = _normalise_argv(_drop_redirections(tokens)) or []
+        program = _inline_script(argv)
+        if program is None and argv and argv[0] in _INLINE_FLAGS and not saved.isdisjoint(argv[1:]):
+            program = ""
+        saved.update(target for target in _write_targets(tokens) if _SCRIPT_FILE.fullmatch(target))
+        if program is not None:
+            programs.append(program or "\n".join(_heredoc_bodies(command)))
+            part = index
+    return "\n".join(programs), part
+
+
 def bash_edit_targets(command: str, cwd: str, start: str = "") -> tuple[str, ...] | None:
     """The files inside the session's folder `cwd` a shell command changed, each as the path it names
     from where the command was; None when it changed none.
@@ -2450,10 +2813,12 @@ def bash_edit_targets(command: str, cwd: str, start: str = "") -> tuple[str, ...
     found: list[str] = []
     copies: dict[str, tuple[str, int]] = {}
     place = Place(cwd, "", start)
+    parts = {id(tokens): index for index, tokens in enumerate(segments)}
     for tokens, full in place.walk(segments):
+        part = parts.get(id(tokens), -1)
         argv = _strip_git_globals(full)
         if argv and _rewrites_tree(argv) and _rewrites_project(place, full, cwd):
-            found.append("")
+            found.append(_target("", part))
         named = [place.expand(word) for word in argv]  # `cp $SRC docs`: whether docs is a folder is in $SRC
         restored = _put_back(named, place, copies, found)
         # A target that is a variable (`> $OUT`, `cp a $DEST`) is not taken for a file, as it never was:
@@ -2466,7 +2831,7 @@ def bash_edit_targets(command: str, cwd: str, start: str = "") -> tuple[str, ...
                 continue
             where = place.resolve(target)
             if where is not None and where != restored and place.within(where):
-                found.append(where)
+                found.append(_target(where, part))
     return tuple(found) if found else None
 
 
@@ -2701,6 +3066,182 @@ def _unclassified_counts(
     return counts
 
 
+#: Programs no project's test is: they move, fetch or pack bytes. They stay unclassified, because what
+#: they read and wrote is not known here, and that is a different question from whether one was the test.
+_NEVER_A_TEST = frozenset({
+    "curl", "wget", "rsync", "scp", "osascript", "open", "pbcopy", "pbpaste", "tar", "zip", "unzip", "textutil", "qlmanage", "sips",
+})
+_NEVER_A_TEST_PREFIXES = (
+    ("git", "archive"), ("git", "worktree"), ("git", "init"), ("git", "config"),
+    ("python", "-m", "py_compile"), ("python", "-m", "http.server"), ("python", "-m", "json.tool"),
+    # This tool reading a session is not the project's test of its code.
+    ("assurance", "audit"), ("assurance", "notices"), ("assurance", "hook"), ("assurance", "coupling"), ("assurance", "--help"),
+)
+
+#: How a language is given a program in the command itself, rather than a file to run.
+_INLINE_FLAGS: dict[str, frozenset[str]] = {
+    "python": frozenset({"-c"}), "node": frozenset({"-e", "--eval", "-p", "--print"}), "ruby": frozenset({"-e"}),
+    "perl": frozenset({"-e", "-ne", "-pe"}), "php": frozenset({"-r"}),
+}
+#: What an inline script would have to contain to run a test it does not spell out: starting a program,
+#: loading code by name, or bringing in a test or a test library. Wide on purpose. A match only means the
+#: question stays open, and a miss would say "no test ran" over one that did.
+_COULD_RUN_A_TEST = re.compile(
+    r"subprocess|\bos\s*\.\s*(?:system|popen|exec|spawn|posix_spawn|fork)|\bpopen|\bpty\b|child_process|execa|zx|\bspawn|\bexec"
+    r"|\beval\b|\bsystem\b|\bcompile\s*\(|runpy|importlib|__import__|getattr|multiprocessing|asyncio|\bShell\b"
+    r"|pytest|unittest|doctest|hypothesis|\bnose\b|node:test|\bmocha\b|\bjest\b|vitest|playwright|selenium|minitest|rspec"
+    r"|^\s*(?:import|from)\s[^\n]*test|\b(?:require|import)\s*\(?\s*['\"][^'\"\n]*test",
+    re.I | re.M,
+)
+#: Languages where a backtick runs a command. In Python and JavaScript it is text.
+_BACKTICK_RUNS = frozenset({"ruby", "perl", "php"})
+
+
+def _heredoc_bodies(command: str) -> list[str]:
+    """The text of every heredoc in `command`, by the same reading `strip_heredoc_bodies` drops it with."""
+    lines = command.split("\n")
+    bodies: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        match = _HEREDOC_OP.search(line)
+        if match is None:
+            continue
+        terminator = match.group(1) or match.group(2) or match.group(3) or ""
+        strip_tabs = line[match.start() : match.start() + 3] == "<<-"
+        body: list[str] = []
+        while i < len(lines):
+            text = lines[i]
+            i += 1
+            if (text.lstrip("\t") if strip_tabs else text) == terminator:
+                break
+            body.append(text)
+        bodies.append("\n".join(body))
+    return bodies
+
+
+def _inline_script(argv: list[str]) -> str | None:
+    """The program a command carries in its arguments, "" when it is read from stdin, or None when this
+    is not an inline script at all: `python -c …`, `node -e …`, `perl -0pi -e …`, `python -`."""
+    flags = _INLINE_FLAGS.get(argv[0]) if argv else None
+    if flags is None:
+        return None
+    if len(argv) == 1 or argv[1] == "-":
+        return ""
+    for i, word in enumerate(argv[1:], start=1):
+        if word in flags:
+            return argv[i + 1] if i + 1 < len(argv) else ""
+        if not word.startswith("-"):
+            return None  # `python scripts/check.py -c x`: a file, and the flag is the file's
+    return None
+
+
+def _could_run_a_test(program: str, language: str) -> bool:
+    return bool(_COULD_RUN_A_TEST.search(program)) or (language in _BACKTICK_RUNS and "`" in program)
+
+
+def _open_parts(command: str, declared: Declared | None = None) -> list[list[str]] | None:
+    """The parts of `command` that could not be classified and may have been the project's test: none
+    when its own text settles that. None when the command could not be read at all."""
+    try:
+        segments = shell_segments(command)
+        inner = command_substitutions(strip_heredoc_bodies(command))
+    except ValueError:
+        return None
+    bodies = _heredoc_bodies(command)
+    found: list[list[str]] = []
+    from_stdin: list[list[str]] = []
+    for tokens in segments:
+        if _classify_segment(tokens, declared) != "unclassified":
+            continue
+        argv = _strip_git_globals(_normalise_argv(_drop_redirections(tokens)) or [])
+        if argv and (argv[0] in _NEVER_A_TEST or any(_startswith(argv, prefix) for prefix in _NEVER_A_TEST_PREFIXES)):
+            continue
+        program = _inline_script(argv)
+        if program is None:
+            found.append(argv)
+        elif program:
+            if "$" in program and argv[0] == "python" or _could_run_a_test(program, argv[0]):
+                found.append(argv)
+        elif "<<" in tokens or "<<-" in tokens:
+            from_stdin.append(argv)
+        else:
+            found.append(argv)  # its text came through a pipe or a file, so it is not here to read
+    if from_stdin and (
+        len(bodies) < len(from_stdin) or any(_could_run_a_test(body, argv[0]) for body in bodies for argv in from_stdin)
+    ):
+        found.extend(from_stdin)
+    for text in inner:
+        if text.strip() and classify_bash(text, declared) == "unclassified":
+            parts = _open_parts(text, declared)
+            if parts is None or parts:
+                found.append([])  # labelled as a substitution, as `_unclassified_label` does
+    return found
+
+
+def could_be_the_test(command: str, declared: Declared | None = None) -> bool:
+    """Whether a command that could not be classified may still have been the project's test or check.
+
+    False only when the command's own text settles it: every part of it that could not be classified is a
+    program no test is (`curl`), or a script written into the command for one use, whose text starts
+    nothing and brings in no test. Anything else is True, and a script whose text is not in the command
+    (`python - < f.py`, `cat f.py | python`) above all.
+
+    A one-off script can still have checked something. That is why the report counts them out loud beside
+    "no test or check command ran" instead of leaving them out.
+    """
+    parts = _open_parts(command, declared)
+    return parts is None or bool(parts)
+
+
+def _runs_an_inline_script(command: str, declared: Declared | None = None) -> bool:
+    try:
+        segments = shell_segments(command)
+    except ValueError:
+        return False
+    return any(_inline_script(_normalise_argv(_drop_redirections(tokens)) or []) is not None for tokens in segments)
+
+
+def possible_tests(calls: Sequence[ToolCall], declared: Declared | None = None) -> Counter[str]:
+    """The commands that leave "did a test run after this edit" open, by label. `_unclassified_counts`
+    answers the wider question, what could not be read, and counts every command here and more."""
+    counts: Counter[str] = Counter()
+    for call in calls:
+        if call.name not in _SHELL_TOOLS or call.refused:
+            continue
+        command = shell_command(call)
+        if command is None:
+            counts["(no command)"] += 1
+        elif classify_bash(command, declared) == "unclassified":
+            parts = _open_parts(command, declared)
+            if parts is None:
+                counts["(unparsed)"] += 1
+            elif parts:
+                counts[_label_of(parts[0])] += 1  # what may be the test, not the `curl` before it
+    return counts
+
+
+def open_commands(calls: Sequence[ToolCall], declared: Declared | None = None) -> Counter[tuple[str, ...]]:
+    """What `possible_tests` counts, as the command itself rather than its label."""
+    counts: Counter[tuple[str, ...]] = Counter()
+    for call in calls:
+        command = shell_command(call) if call.name in _SHELL_TOOLS and not call.refused else None
+        if command is not None and classify_bash(command, declared) == "unclassified":
+            counts.update({tuple(argv) for argv in _open_parts(command, declared) or [] if argv})
+    return counts
+
+
+def one_off_scripts(calls: Sequence[ToolCall], declared: Declared | None = None) -> int:
+    """How many of these commands ran a script written for one use, and nothing that could be the test."""
+    count = 0
+    for call in calls:
+        command = shell_command(call) if call.name in _SHELL_TOOLS and not call.refused else None
+        if command is not None and classify_bash(command, declared) == "unclassified":
+            count += _runs_an_inline_script(command, declared) and not could_be_the_test(command, declared)
+    return count
+
+
 def _unclassified_label(command: str, declared: Declared | None = None) -> str:
     try:
         segments = shell_segments(command)
@@ -2710,20 +3251,25 @@ def _unclassified_label(command: str, declared: Declared | None = None) -> str:
         if _classify_segment(tokens, declared) != "unclassified":
             continue
         argv = _normalise_argv(_drop_redirections(tokens)) or []
-        if not argv:
-            continue
-        head = argv[0]
-        if head == "python" and len(argv) > 1:
-            if argv[1] == "-m" and len(argv) > 2:
-                return f"python -m {argv[2]}"
-            if argv[1] in ("-c", "-"):
-                return f"python {argv[1]}"
-            return "python script"
-        if head in _TWO_WORD_LABELS and len(argv) > 1 and not argv[1].startswith("-"):
-            return f"{head} {argv[1]}"
-        return head
+        if argv:
+            return _label_of(argv)
     # Every segment classified on its own: the unknown part is inside a $( … ) substitution.
-    return "(inside $( ))"
+    return _label_of([])
+
+
+def _label_of(argv: list[str]) -> str:
+    if not argv:
+        return "(inside $( ))"
+    head = argv[0]
+    if head == "python" and len(argv) > 1:
+        if argv[1] == "-m" and len(argv) > 2:
+            return f"python -m {argv[2]}"
+        if argv[1] in ("-c", "-"):
+            return f"python {argv[1]}"
+        return "python script"
+    if head in _TWO_WORD_LABELS and len(argv) > 1 and not argv[1].startswith("-"):
+        return f"{head} {argv[1]}"
+    return head
 
 
 def bash_kinds_count(session: Session, declared: Declared | None = None) -> dict[str, int]:
@@ -2824,6 +3370,10 @@ def command_substitutions(command: str) -> list[str]:
     return _scan_shell(command)[1]
 
 
+#: `${ … }` with nothing inside that could hide a command or a quote: that is left to the rules below.
+_PLAIN_EXPANSION = re.compile(r"\$\{[^{}`$'\"\\\n]*\}")
+
+
 def _scan_shell(command: str) -> tuple[list[str], list[str]]:
     """Split a command into shell words and operators, the way the shell does.
 
@@ -2913,6 +3463,10 @@ def _scan_shell(command: str) -> tuple[list[str], list[str]]:
             out.append("||")
             i += 2
             continue
+        if ch == "#":  # a word that starts with `#` starts a comment, and an apostrophe in it opens nothing
+            end_of_line = s.find("\n", i)
+            i = n if end_of_line < 0 else end_of_line
+            continue
         redir = _match_redir_op(s, i)
         if redir is not None:
             op, ni = redir
@@ -2988,6 +3542,11 @@ def _scan_shell(command: str) -> tuple[list[str], list[str]]:
                 subs.append(s[i + 1 : stop - 1])
                 word.append(s[i:stop])
                 i = stop
+                continue
+            plain = _PLAIN_EXPANSION.match(s, i) if c == "$" else None
+            if plain is not None:  # `${p##* }` is one word, space, `#` and all
+                word.append(plain.group(0))
+                i = plain.end()
                 continue
             word.append(c)
             i += 1
@@ -3196,12 +3755,27 @@ def _classify_segment(tokens: list[str], declared: Declared | None = None) -> Ba
         if own is not None:
             return own
     kind = _classify_argv(argv, tokens)
+    if kind in ("test", "check") and _ASKS_ABOUT_THE_TOOL & set(argv):
+        return "read"  # `pytest --version` runs no test
+    if kind == "unclassified" and _asked_to_check(argv):
+        kind = "check"
     if declared is not None and kind not in ("test", "check") and declared.required(argv) is not None:
         return "check"  # a command that must pass verifies something, whatever it is otherwise
     # `cat a > b` read `a` and wrote `b`. Output to /dev/null or a stream writes nothing.
     if kind in ("read", "neutral") and _redirects_output_to_a_file(tokens):
         return "write"
     return kind
+
+
+_ASKS_ABOUT_THE_TOOL = frozenset({"--version", "--help"})
+_SCRIPT_FILE = re.compile(r"[^-].*\.(?:py|sh|bash|js|mjs|cjs|ts|rb|pl|php)", re.I | re.S)
+
+
+def _asked_to_check(argv: list[str]) -> bool:
+    """`python scripts/gen_page.py --check`, `./stamp.sh --check`: a script of the project's own, told to
+    check. The flag is what formatters and generators everywhere take to compare, change nothing, and fail
+    on a difference. The script comes first: `node --check a.js` is Node's own."""
+    return any(_SCRIPT_FILE.fullmatch(word) for word in argv[:2]) and "--check" in argv
 
 
 _DISCARD_TARGETS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"})
@@ -3235,9 +3809,12 @@ def _normalise_argv(tokens: list[str]) -> list[str] | None:
         if head != argv[0]:
             argv[0] = head
         if argv[0] == "timeout" and len(argv) >= 3:
-            argv = argv[2:]
+            argv = _after_flags(argv[1:], _TIMEOUT_VALUE_FLAGS, _TIMEOUT_FLAGS)[1:]
             changed = True
             continue
+        if argv[0] == "command" and len(argv) > 2 and argv[1] in ("-v", "-V"):
+            argv = ["which", *argv[2:]]  # it says where the program is, and runs nothing
+            break
         if argv[0] == "nice":
             if len(argv) >= 3 and argv[1] == "-n":
                 argv = argv[3:]
@@ -3247,8 +3824,8 @@ def _normalise_argv(tokens: list[str]) -> list[str] | None:
                 argv = argv[1:]
                 changed = True
                 continue
-        if argv[0] == "env":
-            argv = argv[1:]
+        if argv[0] == "env" and len(argv) > 1:
+            argv = _after_flags(argv[1:], _ENV_VALUE_FLAGS, _ENV_FLAGS)
             while argv and _is_assignment(argv[0]):
                 argv = argv[1:]
             changed = True
@@ -3278,9 +3855,11 @@ def _normalise_argv(tokens: list[str]) -> list[str] | None:
     # Runner prefixes.
     for prefix in _RUNNER_PREFIXES:
         if _startswith(argv, prefix):
-            argv = argv[len(prefix) :]
-            if prefix == ("uvx",) and len(argv) >= 2 and argv[0] == "--from":
-                argv = argv[2:]
+            argv = _after_flags(argv[len(prefix) :], *_RUNNER_FLAGS.get(prefix, (frozenset(), frozenset())))
+            if prefix == ("uv", "run") and len(argv) > 1 and argv[0] in ("-m", "--module"):
+                argv = ["python", "-m", *argv[1:]]
+            if prefix in _FETCHING_RUNNERS and argv:
+                argv = [_VERSIONED.sub(r"\1", argv[0]), *argv[1:]]
             break
     if not argv:
         return None
@@ -3290,11 +3869,65 @@ def _normalise_argv(tokens: list[str]) -> list[str] | None:
     base = _PROGRAM_ALIASES.get(base, base)
     if base in _PYTHON_NAMES or base.startswith("python3."):
         argv[0] = "python"
+        argv[1:] = _after_flags(argv[1:], _PYTHON_VALUE_FLAGS, _PYTHON_FLAGS)
     elif base in _PIP_NAMES:
         argv[0] = "pip"
     else:
         argv[0] = base
     return argv
+
+
+#: Flags a wrapper or runner takes before the program it runs, as (takes a value, takes none). Closed
+#: lists: a flag that is in neither stops the reading there, so the command stays unclassified rather
+#: than having a flag's value read as the program. `uv run --directory` is left out on purpose. It runs
+#: in another folder, and dropping it would count another project's tests as this one's.
+_TIMEOUT_VALUE_FLAGS = frozenset({"-k", "--kill-after", "-s", "--signal"})
+_TIMEOUT_FLAGS = frozenset({"--preserve-status", "--foreground", "-v", "--verbose"})
+_ENV_VALUE_FLAGS = frozenset({"-u", "--unset"})
+_ENV_FLAGS = frozenset({"-i", "-", "--ignore-environment"})
+_PYTHON_VALUE_FLAGS = frozenset({"-W", "-X"})
+_PYTHON_FLAGS = frozenset({"-u", "-I", "-B", "-E", "-s", "-S", "-O", "-OO", "-q", "-P", "-v", "-b", "-bb"})
+_UV_VALUE_FLAGS = frozenset({
+    "--from", "--with", "-w", "--with-editable", "--with-requirements", "-p", "--python", "--extra", "--group",
+    "--only-group", "--no-group", "--no-extra", "--project", "--package", "--env-file", "--index", "--default-index",
+    "--index-url", "-i", "--extra-index-url", "--cache-dir", "--config-file", "--color", "--exclude-newer",
+    "--refresh-package", "--reinstall-package", "--upgrade-package", "-P", "--link-mode", "--resolution", "--prerelease",
+})
+_UV_FLAGS = frozenset({
+    "-q", "-qq", "--quiet", "-v", "--verbose", "--frozen", "--locked", "--no-sync", "--isolated", "--offline", "--refresh",
+    "--reinstall", "--no-project", "--active", "--exact", "--all-extras", "--all-groups", "--no-dev", "--dev", "--only-dev",
+    "--no-default-groups", "--all-packages", "--no-cache", "-n", "--no-config", "--no-progress", "--no-env-file",
+    "--no-build", "--no-binary", "--managed-python", "--no-managed-python", "--no-python-downloads", "-U", "--upgrade",
+    "--native-tls", "--no-editable",
+})
+_NPX_VALUE_FLAGS = frozenset({"-p", "--package"})
+_NPX_FLAGS = frozenset({"-y", "--yes", "--no", "--no-install", "-q", "--quiet", "--prefer-offline", "--offline", "--"})
+_RUNNER_FLAGS: dict[tuple[str, ...], tuple[frozenset[str], frozenset[str]]] = {
+    ("uvx",): (_UV_VALUE_FLAGS, _UV_FLAGS),
+    ("uv", "run"): (_UV_VALUE_FLAGS, _UV_FLAGS),
+    ("npx",): (_NPX_VALUE_FLAGS, _NPX_FLAGS),
+    ("npm", "exec"): (_NPX_VALUE_FLAGS, _NPX_FLAGS),
+    ("pnpm", "dlx"): (frozenset({"--package"}), frozenset({"-s", "--silent"})),
+    ("bunx",): (_NPX_VALUE_FLAGS, frozenset({"--bun", "--silent", "--verbose"})),
+    ("bun", "x"): (_NPX_VALUE_FLAGS, frozenset({"--bun", "--silent", "--verbose"})),
+}
+#: Runners that fetch a package by name, where `pytest@8.1` and `vitest@latest` are pytest and vitest.
+_FETCHING_RUNNERS = frozenset({("uvx",), ("npx",), ("npm", "exec"), ("pnpm", "dlx"), ("bunx",), ("bun", "x")})
+_VERSIONED = re.compile(r"^(@?[^@]+)@[^@/]*$")
+
+
+def _after_flags(argv: list[str], takes_value: frozenset[str], takes_none: frozenset[str]) -> list[str]:
+    """`argv` from its first word that is not one of these flags, or a value one of them takes."""
+    i = 0
+    while i < len(argv):
+        word = argv[i]
+        if word in takes_value:
+            i += 2
+        elif word in takes_none or word.partition("=")[0] in takes_value and "=" in word:
+            i += 1
+        else:
+            break
+    return argv[i:]
 
 
 _WINDOWS_PROGRAM = re.compile(r"\.(exe|cmd|bat)$", re.IGNORECASE)
@@ -3432,7 +4065,7 @@ def find_latest_session(cwd: Path, projects_dir: Path | None = None) -> Path | N
     return None
 
 
-#: A Claude Code session id, as a skill has it in `${CLAUDE_SESSION_ID}`. Anything else, a path or a
+#: A Claude Code session id, as `CLAUDE_CODE_SESSION_ID` has it. Anything else, a path or a
 #: glob pattern above all, names no transcript.
 _SESSION_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z_-]{0,127}")
 
@@ -3481,6 +4114,8 @@ _GIT_READ_SUBCOMMANDS = frozenset(
         "show-ref",
         "merge-base",
         "name-rev",
+        "rev-list",
+        "diff-tree",
         "for-each-ref",
         "count-objects",
         "check-ignore",
@@ -3568,6 +4203,8 @@ def _classify_argv(argv: list[str], raw_tokens: list[str] | None = None) -> Bash
     tool_kind = _classify_tool(argv)
     if tool_kind is not None:
         return tool_kind
+    if _formats(argv):
+        return "write"
     for prefix in _TEST_BY_HEAD.get(argv[0], ()):
         if _startswith(argv, prefix):
             return "test"
@@ -3621,6 +4258,23 @@ def _classify_tool(argv: list[str]) -> BashKind | None:
 _FIX_FLAGS = frozenset({"--fix", "--write", "--autofix", "--apply", "--fix-only", "--unsafe-fixes", "--autocorrect", "--autocorrect-all"})
 _SHORT_FIX_FLAGS = {"rubocop": frozenset({"-a", "-A"}), "standardrb": frozenset({"--fix"}), "ktlint": frozenset({"-F"}),
                     "swiftlint": frozenset({"--fix", "--autocorrect"}), "black": frozenset(), "isort": frozenset()}
+
+
+#: Formatters. They rewrite files and exit 0, which says nothing of whether the code works, so one is a
+#: check only when asked to check. `ruff format` used to count as one, and tidying a file made it tested.
+_FORMATTERS = (
+    ("ruff", "format"), ("black",), ("isort",), ("prettier",), ("gofmt",), ("go", "fmt"), ("cargo", "fmt"), ("rustfmt",),
+    ("mix", "format"), ("terraform", "fmt"), ("tofu", "fmt"), ("dotnet", "format"), ("dart", "format"), ("clang-format",), ("shfmt",),
+    ("npm", "run", "format"), ("pnpm", "format"), ("yarn", "format"), ("npm", "run", "fmt"),
+)
+_ONLY_LOOKS = frozenset({
+    "--check", "--check-only", "-c", "--diff", "-d", "-l", "--list-different", "--verify-no-changes", "--check-formatted",
+    "--dry-run", "-n", "--set-exit-if-changed", "--version", "--help", "-h",
+})
+
+
+def _formats(argv: list[str]) -> bool:
+    return any(_startswith(argv, prefix) for prefix in _FORMATTERS) and not _ONLY_LOOKS & set(argv)
 
 
 def _fixes(argv: list[str]) -> bool:

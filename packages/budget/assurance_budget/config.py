@@ -21,7 +21,7 @@ from typing import Any, Mapping
 from assurance_core.run_budget import Ceilings, built_in_ceilings
 
 from assurance_budget import toml_subset
-from assurance_budget.sessions import Declared, declared_argv
+from assurance_budget.sessions import Declared, EarlierSettings, declared_argv
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -126,7 +126,7 @@ def load_ceilings(cwd: Path, env: Mapping[str, str]) -> Ceilings:
 
 
 def load_declines(
-    project: Path, *, trust_project: bool = True
+    project: Path, *, trust_project: bool = True, earlier: EarlierSettings | None = None
 ) -> tuple[dict[str, str], str, list[str]]:
     """Declines for `project`: {finding substring: reason}, the `review_by` date, and notes.
 
@@ -154,30 +154,43 @@ def load_declines(
         label = _display_path(path, project)
         if is_project and not trust_project:
             try:
-                declares = bool(_read_declined_table(path)[0])
+                now = _read_declined_table(path)
             except ConfigError:
-                declares = True  # changed and now unreadable: say so rather than guess, as [audit] does
-            if declares:
+                now = None  # changed and now unreadable: say so rather than guess, as [audit] does
+            held = _declined_before(path, earlier)
+            if held is None or not held[0]:
+                if now is None or now[0]:
+                    notes.append(
+                        f"This session changed {label}, so the declines it holds were not applied to "
+                        "this session's findings."
+                    )
+                continue
+            if now != held:
                 notes.append(
-                    f"This session changed {label}, so the declines it holds were not applied to "
-                    "this session's findings."
+                    f"This session changed the declines in {label}: those it held before that were applied, "
+                    "and the change was not."
                 )
-            continue
-        found, file_review_by = _read_declined_table(path)
+            found, file_review_by = held
+        else:
+            found, file_review_by = _read_declined_table(path)
         declines.update(found)
         if file_review_by:
             review_by = file_review_by if not review_by else min(review_by, file_review_by)
     return declines, review_by, notes
 
 
-def load_declared(project: Path, *, trust_project: bool = True) -> tuple[Declared, list[str], list[str]]:
+def load_declared(
+    project: Path, *, trust_project: bool = True, earlier: EarlierSettings | None = None
+) -> tuple[Declared, list[str], list[str]]:
     """What is declared under `[audit]`, the files it came from, and notes.
 
     The user file's declarations always apply. The project's `.assurance/config.toml` sits in the
-    repository the agent works in, so when a session changed it, what it declares is not used for
-    that session: an agent able to declare `echo ok` a check could pass its own audit, and one able to
-    take a path off `must_not_touch` could change it unremarked. The notes say when that happened, so
-    the report never goes quiet about it.
+    repository the agent works in, so when a session changed it, its change is not used for that
+    session: an agent able to declare `echo ok` a check could pass its own audit, and one able to take a
+    path off `must_not_touch` could change it unremarked. What the file declared before the session
+    changed it (`earlier`) was not the session's to decide, and still holds, a rule it removed included.
+    When the record does not say what that was, nothing the file declares is used. The notes say when
+    either happened, so the report never goes quiet about it.
     """
     found: dict[str, list[str]] = {key: [] for key in _AUDIT_KEYS}
     origins: list[tuple[str, str]] = []
@@ -185,18 +198,27 @@ def load_declared(project: Path, *, trust_project: bool = True) -> tuple[Declare
     notes: list[str] = []
     project_path = Path(project).expanduser() / ".assurance" / "config.toml"
     for path, is_project in ((_user_config_path(), False), (project_path, True)):
-        if not path.is_file():
-            continue
         label = _display_path(path, project)
         if is_project and not trust_project:
+            held = _audit_before(path, earlier)
             try:
-                declares = bool(_read_audit_table(path))
+                now = _read_audit_table(path) if path.is_file() else {}
             except ConfigError:
-                declares = True  # changed by the session and now unreadable: say so, do not guess
-            if declares:
-                notes.append(f"This session changed {label}, so what it declares under [audit] was not used.")
+                now = None  # changed by the session and now unreadable: say so, do not guess
+            if not held:
+                if now is None or now:
+                    notes.append(f"This session changed {label}, so what it declares under [audit] was not used.")
+                continue
+            if now != held:
+                notes.append(
+                    f"This session changed what {label} declares under [audit]: what it declared before that was used, "
+                    "and the change was not."
+                )
+            table = held
+        elif not path.is_file():
             continue
-        table = _read_audit_table(path)
+        else:
+            table = _read_audit_table(path)
         if table:
             for key, entries in table.items():
                 for entry in entries:
@@ -213,6 +235,35 @@ def load_declared(project: Path, *, trust_project: bool = True) -> tuple[Declare
         tuple(origins),
     )
     return declared, sources, notes
+
+
+def _audit_before(path: Path, earlier: EarlierSettings | None) -> dict[str, list[str]] | None:
+    """The `[audit]` table the project's file held before the session changed it; None when not known."""
+    if earlier is None or not earlier.known:
+        return None
+    try:
+        if earlier.before is not None:
+            table = _audit_table(path, _parse_toml(path, earlier.before))
+        elif path.is_file():
+            table = _read_audit_table(path)
+        else:
+            return None
+    except ConfigError:
+        return None
+    kept = {key: [entry for entry in entries if key not in ("tests", "checks") or entry not in earlier.learned]
+            for key, entries in table.items()}
+    return {key: entries for key, entries in kept.items() if entries}
+
+
+def _declined_before(path: Path, earlier: EarlierSettings | None) -> tuple[dict[str, str], str] | None:
+    """The `[declined]` table the project's file held before the session changed it; None when not known."""
+    if earlier is None or not earlier.known:
+        return None
+    try:
+        # `--learn` writes [audit] only, so when that was every change the file on disk still holds it.
+        return _read_declined_table(path) if earlier.before is None else _declined_table(path, _parse_toml(path, earlier.before))
+    except ConfigError:
+        return None
 
 
 def limits_for_json(ceilings: Ceilings) -> dict[str, dict[str, Any]]:
@@ -361,6 +412,10 @@ def _read_toml(path: Path) -> dict[str, Any]:
         raise ConfigError(f"{path}: cannot read ({exc})") from exc
     except UnicodeDecodeError as exc:
         raise ConfigError(f"{path}: not UTF-8 text ({exc.reason})") from exc
+    return _parse_toml(path, text)
+
+
+def _parse_toml(path: Path, text: str) -> dict[str, Any]:
     try:
         data = tomllib.loads(text) if tomllib is not None else toml_subset.loads(text)
     except toml_subset.TomlSubsetError as exc:
@@ -389,6 +444,10 @@ def _read_budget_table(path: Path) -> dict[str, float]:
 
 
 def _read_declined_table(path: Path) -> tuple[dict[str, str], str]:
+    return _declined_table(path, _read_toml(path))
+
+
+def _declined_table(path: Path, data: Mapping[str, Any]) -> tuple[dict[str, str], str]:
     """The `[declined]` table as {finding substring: reason}, and its `review_by` date or "".
 
     Keys are substrings of a finding's text, quoted, because that is what a person can copy out of
@@ -396,7 +455,7 @@ def _read_declined_table(path: Path) -> tuple[dict[str, str], str]:
     nobody anything, and one that says *declined: this package's tests need a device* is a sentence
     the next person can argue with.
     """
-    table = _read_toml(path).get("declined")
+    table = data.get("declined")
     if table is None:
         return {}, ""
     if not isinstance(table, dict):
@@ -422,9 +481,13 @@ def _read_declined_table(path: Path) -> tuple[dict[str, str], str]:
 
 
 def _read_audit_table(path: Path) -> dict[str, list[str]]:
+    return _audit_table(path, _read_toml(path))
+
+
+def _audit_table(path: Path, data: Mapping[str, Any]) -> dict[str, list[str]]:
     """`[audit]` tests, checks and must_run, each a single command, and must_not_touch, each a path in
     the project. Anything else is refused with the file named."""
-    audit = _read_toml(path).get("audit")
+    audit = data.get("audit")
     if audit is None:
         return {}
     if not isinstance(audit, dict):

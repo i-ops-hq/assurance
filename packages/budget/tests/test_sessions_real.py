@@ -33,7 +33,6 @@ Claude Code session a1b2c3d4 — 1h 5 min in /workspace/demo-app
 
 NOT CONFIRMED
   Not classified: 2 shell commands (python -c ×2), so whether they read, wrote or tested anything is unknown.
-  → assurance audit --learn "<the command that tests this project>"  — counts from the next session, never this one
 
 CONFIRMED
   Push (10:10): tested — pytest -q, 10:10

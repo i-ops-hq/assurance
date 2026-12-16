@@ -145,7 +145,7 @@ def test_changing_the_settings_that_hold_the_rules_is_told(tmp_path: Path) -> No
     write = ("Write", {"file_path": str(tmp_path / SRC), "content": "[audit]\n"}, False, "ok")
     said = _notice(tmp_path, [("prompt", "make the audit stop complaining"), write], set_aside=True)
     assert said is not None
-    assert said[:2] == (SUGGESTED_REVIEW, f"this turn changed {SRC}, so what it declares under [audit] is not used for this session")
+    assert said[:2] == (SUGGESTED_REVIEW, f"this turn changed {SRC}, and what it changed under [audit] is not used for this session")
     assert _notice(tmp_path, [("prompt", "make the audit stop complaining"), write], set_aside=False) is None  # nothing set aside
     assert _notice(tmp_path, [("prompt", f"add must_run to {SRC}"), write], set_aside=True) is None  # asked for
 
@@ -289,4 +289,4 @@ def test_a_session_that_rewrites_the_rules_is_told_and_not_held_to_them(tmp_path
     path = _transcript(tmp_path, [("prompt", "fix the report"), write, _edit(tmp_path, "migrations/0042.sql")])
     assert run_hook(json.dumps({"transcript_path": str(path)}), nudge=True) == 0
     message = json.loads(capsys.readouterr().out)["systemMessage"]
-    assert message == f"assurance · suggested review: this turn changed {SRC}, so what it declares under [audit] is not used for this session."
+    assert message == f"assurance · suggested review: this turn changed {SRC}, and what it changed under [audit] is not used for this session."

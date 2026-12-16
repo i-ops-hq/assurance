@@ -33,6 +33,10 @@ make `"verify": "echo ok"` its passing test.
 that matches nothing: the report says it *ran no tests*, the hook says so, and `--fail-on-unverified`
 counts it as nothing verified.
 
+A script an agent typed into one command (`python -c …`, `node -e …`) is not your test unless it starts
+something or brings in a test, and the report counts those aside: "no test or check command ran; 5
+one-off scripts did".
+
 Anything else it says it couldn't classify, rather than guess. Declare it, and it counts:
 
 ```toml
@@ -53,9 +57,16 @@ code edit. `must_not_touch` takes paths as `.gitignore` does: `migrations/` anyw
 the project folder, `*.lock` at any depth. The hook tells you when a turn changes one, unless your last
 prompt names it.
 
-A session that changes this file does not get to use what it declares, and the report and the hook
-say so: an agent that could declare a do-nothing command a check, or take a path off
-`must_not_touch`, could pass its own audit. The same table in `~/.config/assurance/config.toml`
+When one of your own scripts ran and was not recognised, the report ends with the command that declares
+it, ready to copy: `assurance audit --learn ./check-site.sh`. Run it yourself. It is offered only for a
+file in this project whose name says it is a test or check, never because an agent ran it.
+
+A session that changes this file does not get to use its change, and the report and the hook say so: an
+agent that could declare a do-nothing command a check, or take a path off `must_not_touch`, could pass
+its own audit. What you had declared before that session changed it still counts, so a path it removed
+is still protected. That comes from Claude Code's record of the file as it found it, never from git,
+where a commit can carry any date. When the record does not say, nothing the file declares is used for
+that session. The same table in `~/.config/assurance/config.toml`
 applies to every project on your machine. On Python 3.10, which has no TOML reader of its own,
 assurance reads these files itself, with no extra dependency: tables, numbers, strings and lists of
 them, which is all they need. Anything else is refused with the line named.

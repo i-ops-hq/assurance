@@ -392,8 +392,8 @@ def test_the_report_names_the_missing_declaration_only_where_it_already_says_cou
     _file(project / "scripts" / "check_links.py", "print(1)\n", executable=False)  # a `python script` candidate
     plain = _notice_line(_notice({"check-site.sh": 2}), "")
     told = _notice_line(_notice({"check-site.sh": 2}), "", project)
-    assert told.startswith(plain)
-    assert told != plain
+    assert 'run `assurance audit --learn "<the command>"`' in plain
+    assert "if ./check-site.sh is this project's own test or check, run `assurance audit --learn ./check-site.sh`" in told
     assert "check-site.sh looks like this project's own test or check, and was not counted because nothing declares it" in told
     assert "`assurance hook install` offers to write one." in told
 
@@ -405,7 +405,8 @@ def test_the_report_names_the_missing_declaration_only_where_it_already_says_cou
     # A project that has a config is not told it has none.
     _config(project).parent.mkdir()
     _config(project).write_text("[budget]\niterations = 5\n")
-    assert _notice_line(_notice({"check-site.sh": 2}), "", project) == plain
+    configured = _notice_line(_notice({"check-site.sh": 2}), "", project)
+    assert "hook install" not in configured and "--learn ./check-site.sh" in configured
 
 
 def test_the_reason_never_breaks_the_hook(tmp_path: Path) -> None:

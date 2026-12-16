@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from pathlib import Path
 
 import pytest
@@ -212,13 +213,46 @@ def test_the_skill_runs_the_release_it_ships_with() -> None:
     assert not re.search(r"uvx assurance@\$", text), "the version is computed, not named"
 
 
-def test_the_skill_says_the_session_id_is_required() -> None:
+def test_the_skill_says_the_session_is_required() -> None:
     """Without `--session` the audit guesses which transcript is this session's by reading the start
     of each newer one, and guesses wrong as often as not. The instruction has to say so, because
     there is no longer a script enforcing it."""
     text = (PLUGIN / "skills" / "audit" / "SKILL.md").read_text(encoding="utf-8")
-    assert 'audit --session "$CLAUDE_SESSION_ID"' in text
     assert "not optional" in text
+
+
+def test_the_commands_the_skill_gives_audit_the_session_they_are_run_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """RUN, not read. The test here used to assert that the skill contained
+    `audit --session "$CLAUDE_SESSION_ID"`, and it did, in nine releases. Claude Code sets
+    `CLAUDE_CODE_SESSION_ID` and fills in `${CLAUDE_SESSION_ID}`, never that spelling, so the shell
+    made it empty and the only thing this plugin does exited 2 for everyone who would have tried it."""
+    from assurance_budget.session_cli import main
+
+    text = (PLUGIN / "skills" / "audit" / "SKILL.md").read_text(encoding="utf-8")
+    commands = re.findall(r"^(?:uvx )?assurance(?:@\S+)? audit (.+)$", text, re.M)
+    assert len(commands) == 2, f"the uvx form and the installed form, found {commands}"
+
+    session = "0b7e2a4c-1d3f-4e5a-9b8c-7d6e5f4a3b2c"
+    transcript = tmp_path / "claude" / "projects" / "-work" / f"{session}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    base = {"sessionId": session, "cwd": str(tmp_path), "timestamp": "2026-12-15T10:00:00.000Z"}
+    transcript.write_text("\n".join(json.dumps(line) for line in (
+        {**base, "type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "pytest -q"}}]}},
+        {**base, "type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "1 passed in 0.01s", "is_error": False}]}},
+    )) + "\n", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.chdir(tmp_path)
+    for command in commands:
+        assert "$" not in command, "Bash and PowerShell spell a variable differently, so name none"
+        # What Claude Code sets for a command it runs, and nothing else that looks like it.
+        monkeypatch.delenv("CLAUDE_SESSION_ID", raising=False)
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+        assert main(shlex.split(command)) == 0, capsys.readouterr().err
+        assert f"session {session[:8]}" in capsys.readouterr().out
 
 
 def test_the_skill_points_at_the_package_for_the_automatic_audit() -> None:

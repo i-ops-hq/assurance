@@ -37,8 +37,10 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import stat
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -295,6 +297,47 @@ def write(proposal: Proposal) -> None:
         raise ConfigError(f"could not declare the proposed checks in {path}: the file was left as it was")
 
 
+#: More than this many in one line is a list nobody runs.
+_MAX_NAMED = 3
+
+
+def run_but_undeclared(project: Path, commands: Sequence[Sequence[str]]) -> list[str]:
+    """Of `commands` (normalised, most run first), those that ran a file `detect` finds, as each would be
+    declared: `./check-site.sh`. What to put in front of a person to say yes or no to, and nothing more.
+
+    The session only narrows the list. A name gets on it by being a file of this project whose name says
+    what it is, so a command is never proposed because an agent ran it."""
+    from assurance_budget.sessions import declared_argv
+
+    try:
+        wanted = [(c.command, declared_argv(c.command)) for c in detect(project)] if commands else []
+    except Exception:  # noqa: BLE001 -- a hint must never be the reason a report fails
+        return []
+    found: list[str] = []
+    for argv in commands:
+        for command, want in wanted:
+            if want and tuple(argv[: len(want)]) == tuple(want) and command not in found:
+                found.append(command)
+    return found[:_MAX_NAMED]
+
+
+def commands_named(project: Path, labels: Sequence[str]) -> list[str]:
+    """As `run_but_undeclared`, from the labels a notice shows. `python script` names no file, so a Python
+    check is not found this way."""
+    from assurance_budget.sessions import _unclassified_label
+
+    try:
+        by_label = {_unclassified_label(c.command): c.command for c in detect(project)}
+    except Exception:  # noqa: BLE001 -- as above
+        return []
+    return [by_label[label] for label in labels if label in by_label and label != "python script"][:_MAX_NAMED]
+
+
+def learn_line(commands: Sequence[str]) -> str:
+    """The one command that declares them all, to copy and run."""
+    return "assurance audit " + " ".join(f"--learn {shlex.quote(command) if ' ' not in command else _toml(command)}" for command in commands)
+
+
 def undeclared_reason(project: Path, unclassified: dict[str, int]) -> str:
     """Why some of `unclassified` could not be classified, when the reason is that this project
     declares nothing and the command is one `assurance hook install` would propose; else "".
@@ -334,5 +377,5 @@ def _toml(text: str) -> str:
 
 __all__ = [
     "CHECK_WORDS", "Candidate", "MAX_PROPOSED", "NEW_FILE_HEADER", "Proposal", "TAIL_ONLY_WORDS",
-    "TEST_WORDS", "detect", "propose", "undeclared_reason", "write",
+    "TEST_WORDS", "commands_named", "detect", "learn_line", "propose", "run_but_undeclared", "undeclared_reason", "write",
 ]

@@ -38,8 +38,8 @@ from assurance_budget.sessions import (
     Place,
     ToolCall,
     _call_path,
-    bash_edit_targets,
     shell_command,
+    shell_edit_targets,
 )
 
 _SEMVER = re.compile(r"(?<![\w.])\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?(?![\w])")
@@ -120,8 +120,7 @@ def _paths(call: ToolCall, cwd: str) -> list[str] | None:
         path = _call_path(call)
         return [str(Path(cwd, path)) if path and not Path(path).is_absolute() else path] if path else []
     if call.name in _SHELL_TOOLS:
-        command = shell_command(call)
-        targets = bash_edit_targets(command, cwd, call.cwd) if command is not None else None
+        targets = shell_edit_targets(call, cwd)
         if targets is None:
             return []
         if "" in targets:
@@ -136,11 +135,12 @@ def _same(call: ToolCall, cwd: str, path: str) -> bool:
 
 
 def _content_before(calls: Sequence[ToolCall], cwd: str, path: str, first: int, passed: int) -> str | None:
-    """`path` as it was when `calls[passed]` ran: what the first tool edit after it found on disk; else,
-    for a file changed by a command, the session's last commit of it before then, from git."""
+    """`path` as it was when `calls[passed]` passed: what the first tool edit after it found on disk; else,
+    for a file changed by a command, the session's last commit of it before then, from git. `calls[passed]`
+    may have edited `path` itself and then tested it: it passed on that text, not the one before."""
     if calls[first].name in _CHANGE_TOOLS and calls[first].before is not None:
         return calls[first].before
-    earlier = [i for i in range(passed) if _same(calls[i], cwd, path) and not calls[i].error and not calls[i].refused]
+    earlier = [i for i in range(passed + 1) if _same(calls[i], cwd, path) and not calls[i].error and not calls[i].refused]
     if earlier and calls[earlier[-1]].name in _CHANGE_TOOLS and calls[earlier[-1]].after is not None:
         return calls[earlier[-1]].after
     if earlier:  # changed by a command before the check: as the session's next commit after that change left it
@@ -185,22 +185,31 @@ def _commit_made(call: ToolCall, cwd: str) -> str | None:
     match = _COMMIT.search(call.result_tail or call.result_first_line)
     if match:
         return match.group(1)
-    return _committed_at(cwd, call.at) if call.at is not None else None
+    return _committed_at(cwd, call.at, call.result_tail) if call.at is not None else None
 
 
-def _committed_at(cwd: str, at: float) -> str | None:
+def _committed_at(cwd: str, at: float, printed: str = "") -> str | None:
     """The commit HEAD moved to within two minutes after `at`, never before it, by the reflog; None when
-    there is not exactly one, so two commits close together are never mistaken for each other."""
+    there is not exactly one, so two commits close together are never mistaken for each other. One made in
+    the ten minutes after it whose hash the command printed (`git log --oneline -1`) is that one: a commit
+    hook can take minutes."""
     reflog = _git(cwd, "reflog", "--date=unix", "--format=%H%x09%gd%x09%gs")
     if reflog is None:
         return None
     found = []
+    shown = []
+    hashes = re.findall(r"\b[0-9a-f]{7,40}\b", printed)
     for line in reflog.splitlines():
         sha, _, rest = line.partition("\t")
         when, _, subject = rest.partition("\t")
         stamp = re.search(r"@\{(\d+)\}", when)
-        if stamp and subject.startswith("commit") and int(at) <= int(stamp.group(1)) <= at + 120:
-            found.append(sha)
+        if stamp and subject.startswith("commit") and int(at) <= int(stamp.group(1)) <= at + 600:
+            if any(sha.startswith(one) for one in hashes):
+                shown.append(sha)
+            if int(stamp.group(1)) <= at + 120:
+                found.append(sha)
+    if len(set(shown)) == 1:
+        return shown[0]
     return found[0] if len(set(found)) == 1 else None
 
 
