@@ -41,13 +41,23 @@ with everything is coupled to nothing. A repository with fewer than 30 commits s
 turn run the test, fix the failure or put the protected file back? Read from the transcripts on this
 machine, over the last 30 days by default; nothing is sent anywhere.
 
-Otherwise it stays quiet: edits to prose and assets (`.md`, images, `LICENSE`, …) need no test. It says
+An edit is an edit however it was made: with Claude's Edit and Write tools, with `sed -i` or a redirect, or by
+a script inside a command (`python3 - <<'PY' … p.write_text(…)`). For a script, three things have to agree:
+Claude Code recorded that the file changed while the command ran, the script names the file, and the script
+writes. The record alone is not enough, because another session may have changed the file at that moment.
+Claude Code keeps that record from version 2.1.271. A file written by a generator the command only names
+(`python scripts/build.py`) is not seen.
+
+Otherwise it stays quiet: edits to prose and assets (`.md`, images, `LICENSE`, …) and to an editor's or
+agent's own settings (`.claude/*.json`, `.vscode/*.json`) need no test. It says
 each finding once. A test piped into `tail` or followed by `; echo` doesn't count as passed: its exit
 status is the other command's, so the result is read from the runner's summary line, or from a status the
 command prints itself (`echo "exit=$?"`), or reported as unknown.
 
-A commit that went through your git pre-commit hook counts as checked when that hook runs a test or check
-and would have stopped the commit. Plain shell hooks, husky and the pre-commit framework are read. It does
+A script of your own that was told to check (`python scripts/build.py --check`) counts as a check.
+
+A commit that went through your git pre-commit hook counts as checked when that hook runs a test, a check, or
+a script in your repository that can refuse, and would have stopped the commit. Plain shell hooks, husky and the pre-commit framework are read. It does
 not count when the commit skipped the hook (`--no-verify`, `HUSKY=0`), when the hook ignores the failure or
 can finish before the check, or when the session changed the hook itself. A formatter such as `ruff format`
 is not a check unless it was asked to check (`--check`).

@@ -28,6 +28,8 @@ from pathlib import Path
 
 from assurance_budget.sessions import (
     _CHANGE_TOOLS,
+    _SCRIPT_FILE,
+    _SCRIPT_WRITES,
     _SHELL_TOOLS,
     Declared,
     Place,
@@ -38,11 +40,14 @@ from assurance_budget.sessions import (
     _drop_redirections,
     _git_subcommand,
     _normalise_argv,
-    _runs_an_inline_script,
     _truncate_label,
+    _write_targets,
     classify_bash,
+    command_substitutions,
+    inline_programs,
     shell_command,
     shell_pipeline,
+    shell_segments,
     strip_heredoc_bodies,
 )
 from assurance_budget.world import _commit_made, _git
@@ -135,7 +140,7 @@ def _script_checks(text: str, root: Path, declared: Declared | None, *, stops_on
             continue
         if head in ("fi", "esac", "done"):
             depth = max(0, depth - 1)
-        if depth or _classify_segment(seg, declared) not in ("test", "check"):
+        if depth or not (_classify_segment(seg, declared) in ("test", "check") or _own_gate(seg, root)):
             continue  # inside a condition: it may not have run
         after = separators[i:]
         piped = after[:1] == ["|"]
@@ -145,6 +150,25 @@ def _script_checks(text: str, root: Path, declared: Declared | None, *, stops_on
         if not piped and (ends_it or refuses or (strict and after[:1] != ["||"])):
             found.append(_truncate_label(" ".join(argv)))
     return tuple(found)
+
+
+#: How a script says no, and the first words of a name that say it changes files rather than judging them.
+_CAN_REFUSE = re.compile(r"\bsys\.exit\(|\braise SystemExit|\bprocess\.exit(?:Code)?\b|\bexit (?:[1-9]|\"?\$)|^\s*set -\w*e", re.M)
+_CHANGES_FILES = frozenset({
+    "format", "fmt", "fix", "generate", "gen", "build", "update", "bump", "stamp", "sync", "write", "install", "setup", "clean", "add", "stage",
+})
+
+
+def _own_gate(tokens: Sequence[str], root: Path) -> bool:
+    """A script of the repository's own that its commit hook runs and that can refuse. No name has to say
+    "check": the repository made it one by putting every commit behind it."""
+    for word in tokens:
+        if not _SCRIPT_FILE.fullmatch(word) or "$" in word:
+            continue
+        text = _text(root / word, runnable=False)
+        words = set(re.split(r"[\W_]+", Path(word).stem.lower()))
+        return text is not None and not words & _CHANGES_FILES and _CAN_REFUSE.search(text) is not None
+    return False
 
 
 def _expanded(text: str, root: Path) -> str:
@@ -198,7 +222,7 @@ def _framework_checks(root: Path, declared: Declared | None) -> tuple[str, ...]:
         if name is None or (stages and "commit" not in re.sub(r"commit-msg|post-commit", "", stages.group(1))):
             continue
         if entry is not None:
-            if classify_bash(entry.group(1), declared) in ("test", "check"):
+            if classify_bash(entry.group(1), declared) in ("test", "check") or _own_gate(entry.group(1).split(), root):
                 found.append(_truncate_label(entry.group(1)))
         elif name.group(1) in _FRAMEWORK_CHECKS:
             found.append(name.group(1))
@@ -227,7 +251,9 @@ def commit_at(call: ToolCall, command: str, cwd: str) -> int | None:
     if where is None:
         return None
     after = [sep for sep, later in zip(separators[where:], segments[where + 1 :]) if later]
-    if all(sep == "&&" for sep in after) or _commit_made(call, cwd) is not None:
+    # `git commit && git log | tail`: had the commit failed, that status would be the command's, since
+    # nothing after `&&` ran. `git commit | tail` hides it.
+    if (after[:1] != ["|"] and all(sep in ("&&", "|") for sep in after)) or _commit_made(call, cwd) is not None:
         return where
     return None
 
@@ -263,14 +289,54 @@ def touches_the_hook(calls: Sequence[ToolCall]) -> bool:
                 return True
         elif call.name in _SHELL_TOOLS:
             command = shell_command(call) or ""
-            if not _HOOK_PATH.search(command) or classify_bash(command) == "read":
-                continue
-            # A heredoc fed to `cat > tests/test_hooks.py` is a file's text that mentions the hook, not a
-            # change to it. Fed to a program, it is what that program does.
-            said = strip_heredoc_bodies(command)
-            if _HOOK_PATH.search(said) or _runs_an_inline_script(command):
+            if _HOOK_PATH.search(command) and _changes_the_hook(command):
                 return True
     return False
+
+
+_GIT_CHANGES_FILES = frozenset({"checkout", "restore", "reset", "apply", "am", "stash", "rm", "mv", "revert", "cherry-pick"})
+_STARTS_A_PROGRAM = re.compile(r"\bsubprocess\b|\bos\.system\b|child_process|\bpopen\b", re.I)
+
+
+def _changes_the_hook(command: str) -> bool:
+    """Whether a command that names the hook changes it, or may. Looking does not: `cat .git/hooks/pre-commit`
+    once took every later commit of the session out of the count."""
+    try:
+        segments = shell_segments(command)
+        inner = command_substitutions(strip_heredoc_bodies(command))
+    except ValueError:
+        return True
+    for seg in segments:
+        argv = _normalise_argv(_drop_redirections(seg)) or []
+        if not argv or not _HOOK_PATH.search(" ".join(seg)):
+            continue  # `H=.git/hooks/pre-commit` changes nothing; a part that uses `$H` has it filled in
+        targets = _write_targets(seg)
+        if any(_HOOK_PATH.search(target) for target in targets):
+            return True
+        if argv[0] == "git":
+            sub, args = _git_subcommand(argv[1:])
+            if sub in _GIT_CHANGES_FILES or (sub == "config" and _sets_a_value(args)):
+                return True
+        elif not (
+            _classify_segment(seg) in ("read", "neutral", "test", "check")
+            or (argv[0] == "cp" and targets)  # copied from, not to
+            or argv[0] == "pre-commit" or (argv[0] in ("sh", "bash", "zsh") and _HOOK_PATH.search(" ".join(argv[1:2])))  # run
+        ):
+            return True
+    # A heredoc fed to `cat > tests/test_hooks.py` is a file's text that mentions the hook. Fed to a program,
+    # it is what that program does.
+    program, _ = inline_programs(command)
+    if _HOOK_PATH.search(program) and (_SCRIPT_WRITES.search(program) or _STARTS_A_PROGRAM.search(program)):
+        return True
+    return any(_HOOK_PATH.search(one) and _changes_the_hook(one) for one in inner)
+
+
+def _sets_a_value(args: list[str]) -> bool:
+    """`git config core.hooksPath .x` sets it; `git config [--get] core.hooksPath` prints it."""
+    if any(word in ("--unset", "--unset-all", "--add", "--replace-all", "--edit", "-e") for word in args):
+        return True
+    words = [word for word in args if not word.startswith("-")]
+    return words[:1] in (["set"], ["unset"], ["edit"]) or (words[:1] != ["get"] and len(words) > 1)
 
 
 def transcript_touches_the_hook(path: Path, cwd: str) -> bool:

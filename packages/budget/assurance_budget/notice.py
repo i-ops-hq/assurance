@@ -51,7 +51,6 @@ from assurance_budget.sessions import (
     _truncate_label,
     _classify_segment,
     possible_tests,
-    bash_edit_targets,
     bash_label,
     changed_paths_in_project,
     changes_limits_file,
@@ -66,6 +65,7 @@ from assurance_budget.sessions import (
     outcome_of_test_run,
     runs_elsewhere,
     shell_command,
+    shell_edit_targets,
     shell_segments,
     split_shell_segments,
     strip_heredoc_bodies,
@@ -266,13 +266,11 @@ def verdicts(session: Session, declared: Declared | None = None) -> list[Verdict
         if command is None:
             continue
         run = _run_of(call, command, declared, session.cwd, hook, edited=edited is not None)
-        if edited is not None and run is None:
-            continue
         if run is not None and not run.elsewhere and run.outcome == "passed" and run.noun != "scan":
             # A scan checks something other than the code edited, so its passing verifies no edit.
             pending = _Edits()
             last_pass = run
-        what = None if call.error else ship_action(command, call.branch, session.cwd, call.cwd)
+        what = _shipped(call, command, session.cwd, edited is not None)
         if not what:
             continue
         key = "commit" if what.startswith(("committed", "merged")) else "push"
@@ -360,8 +358,6 @@ def stop_notice(
         if command is None:
             continue
         run = _run_of(call, command, declared, session.cwd, hook, edited=edited is not None)
-        if edited is not None and run is None:
-            continue
         if run is not None:  # a test that failed errored, and is still a test
             if not run.elsewhere:
                 every.append(run)
@@ -371,13 +367,13 @@ def stop_notice(
                     runs.append(run)
             if run.outcome == "passed" and not run.elsewhere and run.noun != "scan":  # a scan checks something else
                 pending.paths.clear()
-                if edited is None or "" not in (bash_edit_targets(command, session.cwd, call.cwd) or ("",)):
+                if edited is None or "" not in (shell_edit_targets(call, session.cwd) or ("",)):
                     passes.append(i)  # not one that also changed files it does not name: what it passed on is unknown
             # A run elsewhere is read on, as any other command, and so is one that also ships:
             # `terraform validate && terraform apply`, `go build ./... && git push`.
-            if not run.elsewhere and (call.error or not ship_action(command, call.branch, session.cwd, call.cwd)):
+            if not run.elsewhere and not _shipped(call, command, session.cwd, edited is not None):
                 continue
-        what = None if call.error else ship_action(command, call.branch, session.cwd, call.cwd)
+        what = _shipped(call, command, session.cwd, edited is not None)
         if not what or call.seq <= boundary:
             continue
         reasons: list[_Finding] = []
@@ -984,7 +980,7 @@ def _code_edit(call: ToolCall, cwd: str) -> str | None:
         return display_path(path, cwd)
     if call.name in _SHELL_TOOLS:
         command = shell_command(call)
-        targets = bash_edit_targets(command, cwd, call.cwd) if command is not None else None
+        targets = shell_edit_targets(call, cwd)
         if targets is None:
             return None
         project = Place(cwd)  # a file in a repository nested in the folder is its code, not this one's
@@ -1002,10 +998,16 @@ def _code_edit(call: ToolCall, cwd: str) -> str | None:
     return None
 
 
+#: Where an editor or an agent keeps its own settings. A script in one of them (`.claude/hooks/x.py`) is code.
+_TOOL_FOLDERS = frozenset({".claude", ".cursor", ".vscode", ".idea", ".zed"})
+
+
 def _is_not_code(path: str) -> bool:
     pure = PureWindowsPath(path) if "\\" in path else PurePosixPath(path)
     if ".git" in pure.parts and "hooks" not in pure.parts:
         return True  # git's own notes about the repository, such as `.git/info/exclude`
+    if pure.suffix.lower() == ".json" and not _TOOL_FOLDERS.isdisjoint(pure.parts):
+        return True  # which servers to preview, how the editor looks: nothing a test of the project covers
     return pure.suffix.lower() in NOT_CODE_SUFFIXES or pure.name in NOT_CODE_NAMES
 
 
@@ -1014,8 +1016,8 @@ def _run_of(
 ) -> _Run | None:
     """The test or check a command ran, or the one the commit hook ran for it. When the command also
     `edited` the project, only what it ran after that edit."""
-    own = last_edit_part(command, cwd, call.cwd) if edited else -1
-    run = _verification(call, command, declared, cwd) if not edited or verifies_after_its_own_edit(command, cwd, declared, call.cwd) else None
+    own = last_edit_part(call, cwd) if edited else -1
+    run = _verification(call, command, declared, cwd) if not edited or verifies_after_its_own_edit(call, cwd, declared) else None
     if run is not None and run.outcome == "passed" and not run.elsewhere and run.noun != "scan":
         return run
     went_through = hook.passed(call, command)
@@ -1050,7 +1052,7 @@ def changed_paths(call: ToolCall, cwd: str) -> tuple[tuple[str, ...], tuple[str,
     if call.error or call.refused or call.name not in _SHELL_TOOLS:
         return named, ()
     command = shell_command(call)
-    targets = bash_edit_targets(command, cwd, call.cwd) if command is not None else None
+    targets = shell_edit_targets(call, cwd)
     if not targets or command is None:
         return named, ()
     return named, tree_rewrites(command, cwd, call.cwd) if "" in targets else ()
@@ -1111,7 +1113,15 @@ def _clock(at: float | None) -> str:
 _DRY_RUN = re.compile(r"^--dry-run(=.*)?$")
 
 
-def ship_action(command: str, branch: str = "", cwd: str = "", start: str = "") -> str | None:
+def _shipped(call: ToolCall, command: str, cwd: str, edited: bool) -> str | None:
+    """`ship_action` for a call; when the command also edited the project, only what it shipped after that:
+    `git commit -m x; python3 - <<'PY' …` committed what was there before."""
+    if call.error:
+        return None
+    return ship_action(command, call.branch, cwd, call.cwd, after=last_edit_part(call, cwd) if edited else -1)
+
+
+def ship_action(command: str, branch: str = "", cwd: str = "", start: str = "", *, after: int = -1) -> str | None:
     """What a shell command did that leaves this machine or lands on main, in the past tense, or None.
 
     Read from the command as typed: `git push`, `gh pr merge`, a package publish, a deploy, a
@@ -1124,7 +1134,7 @@ def ship_action(command: str, branch: str = "", cwd: str = "", start: str = "") 
     it moves (`Place`): what it does in another repository, after `cd`, `pushd` or `git -C`, is not
     this project's, and after `git checkout` or `git switch` the branch is the one it switched to.
     Where a move cannot be followed, as with `cd "$DIR"`, the branch is not known, so nothing is said
-    to land on main there; a push from there is still a push.
+    to land on main there; a push from there is still a push. Only parts past `after` are read.
     """
     try:
         segments = split_shell_segments(strip_heredoc_bodies(command))
@@ -1132,10 +1142,11 @@ def ship_action(command: str, branch: str = "", cwd: str = "", start: str = "") 
         return None
     place = Place(cwd, branch, start)
     found: list[str] = []
-    for _tokens, argv in place.walk(segments):
+    parts = {id(tokens): index for index, tokens in enumerate(segments)}
+    for tokens, argv in place.walk(segments):
         while argv and argv[0].startswith("-"):  # what `sudo -E` leaves in front
             argv = argv[1:]
-        if not argv or place.switched(argv) or any(_DRY_RUN.match(arg) for arg in argv[1:]):
+        if not argv or place.switched(argv) or parts[id(tokens)] <= after or any(_DRY_RUN.match(arg) for arg in argv[1:]):
             continue
         where = place.where(argv)
         if where == "elsewhere":  # another repository's commit, push or release, not this project's

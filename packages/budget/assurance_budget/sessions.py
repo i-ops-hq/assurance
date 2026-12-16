@@ -284,9 +284,7 @@ def changed_paths_in_project(call: ToolCall, cwd: str) -> tuple[str, ...]:
         path = _call_path(call)
         return (display_path(path, cwd),) if path is not None and Place(cwd).within(path) else ()
     if call.name in _SHELL_TOOLS:
-        command = shell_command(call)
-        targets = bash_edit_targets(command, cwd, call.cwd) if command is not None else None
-        return tuple(dict.fromkeys(display_path(target, cwd) for target in targets or () if target))
+        return tuple(dict.fromkeys(display_path(target, cwd) for target in shell_edit_targets(call, cwd) or () if target))
     return ()
 
 
@@ -1793,10 +1791,10 @@ def edited_without_read(session: Session) -> list[str]:
         if command is not None:
             if not call.error and not call.refused:
                 known_paths.update(bash_read_targets(command, session.cwd, call.cwd))
-                # `bash_edit_targets` gives `""` for a command that rewrote the tree without naming
+                # `shell_edit_targets` gives `""` for a command that rewrote the tree without naming
                 # the files (`patch`, `git checkout -- .`). That is "something changed, we cannot
                 # say what", which makes no file known, so it is dropped rather than added.
-                known_paths.update(p for p in bash_edit_targets(command, session.cwd, call.cwd) or () if p)
+                known_paths.update(p for p in shell_edit_targets(call, session.cwd) or () if p)
             continue
         if call.name in _WRITE_TOOLS:
             if call.error:
@@ -1834,10 +1832,7 @@ def edited_paths(call: ToolCall, cwd: str) -> list[str]:
         path = _call_path(call)
         return [path] if path is not None and project.holds(path) else []
     if call.name in _SHELL_TOOLS:
-        command = shell_command(call)
-        if command is None:
-            return []
-        targets = bash_edit_targets(command, cwd, call.cwd)
+        targets = shell_edit_targets(call, cwd)
         if targets is None:
             return []
         # An empty target means "something in the project, name unknown": `git apply`, a tree rewrite.
@@ -1878,8 +1873,7 @@ def after_last_edit(session: Session, declared: Declared | None = None) -> dict[
             # `sed -i`, `> file`, `tee`, `cp`, `git apply`, `Set-Content` … change files as surely
             # as Edit does, and Claude Code is allowed to edit that way. Only changes inside the
             # project count.
-            command = shell_command(call)
-            targets = bash_edit_targets(command, session.cwd, call.cwd) if command is not None else None
+            targets = shell_edit_targets(call, session.cwd)
             if targets is not None and any(not target or project.holds(target) for target in targets):
                 last_i, last_at, last_by = i, call.at, call.name
                 break
@@ -1914,12 +1908,12 @@ def after_last_edit(session: Session, declared: Declared | None = None) -> dict[
         if command is None:
             continue
         # The edit's own command is read too, for what it ran after the edit.
-        own = last_edit_part(command, session.cwd, call.cwd) if index == last_i else -1
+        own = last_edit_part(call, session.cwd) if index == last_i else -1
         went_through = hook.passed(call, command)
         if went_through is not None and went_through[0] > own:
             checks += 1
             check_runs.append({"command": str(call.input.get("command")), "label": went_through[1], "failed": False, "outcome": "passed"})
-        if index == last_i and not verifies_after_its_own_edit(command, session.cwd, declared, call.cwd):
+        if index == last_i and not verifies_after_its_own_edit(call, session.cwd, declared):
             continue
         exit_known = exit_status_is_reported(call)
         typed = str(call.input.get("command"))
@@ -2709,23 +2703,85 @@ def _target(path: str, part: int) -> _Target:
     return target
 
 
-def last_edit_part(command: str, cwd: str, start: str = "") -> int:
-    """Which part of `command` made its last change to the project's files; -1 when it made none."""
-    return max((target.part for target in bash_edit_targets(command, cwd, start) or () if isinstance(target, _Target)), default=-1)
+def last_edit_part(call: ToolCall, cwd: str) -> int:
+    """Which part of a shell command made its last change to the project's files; -1 when it made none."""
+    return max((target.part for target in shell_edit_targets(call, cwd) or () if isinstance(target, _Target)), default=-1)
 
 
-def verifies_after_its_own_edit(command: str, cwd: str, declared: Declared | None = None, start: str = "") -> bool:
+def verifies_after_its_own_edit(call: ToolCall, cwd: str, declared: Declared | None = None) -> bool:
     """`sed -i … src/a.py && pytest -q`: a command that changed the project's code and then ran its test.
 
     Commands were read whole, as an edit or as a test, and one that was both was an edit. So the test in
     it was never seen, and "no test or check ran" was said over 32 that had just passed.
     """
-    edited = last_edit_part(command, cwd, start)
-    if edited < 0 or runs_elsewhere(command, cwd, declared, start):
+    command, edited = shell_command(call), last_edit_part(call, cwd)
+    if command is None or edited < 0 or runs_elsewhere(command, cwd, declared, call.cwd):
         return False
     return any(
         _classify_segment(tokens, declared) in ("test", "check") for tokens in shell_segments(command)[edited + 1 :]
     )
+
+
+def shell_edit_targets(call: ToolCall, cwd: str) -> tuple[str, ...] | None:
+    """The files inside the session's folder a shell call changed: what its words say (`bash_edit_targets`),
+    and what a script inside it wrote (`_written_by_a_script`)."""
+    command = shell_command(call)
+    if command is None:
+        return None
+    return (*(bash_edit_targets(command, cwd, call.cwd) or ()), *_written_by_a_script(call, command, cwd)) or None
+
+
+#: What writes, moves or deletes a file, in the languages an inline script is written in.
+_SCRIPT_WRITES = re.compile(
+    r"write_text|write_bytes|\.write(?:lines)?\(|\.dump\(|\bopen\([^()]*(?:\([^()]*\)[^()]*)*,\s*(?:mode\s*=\s*)?['\"][rb]*[wax+]"
+    r"|writeFile|appendFile|createWriteStream|File\.(?:write|open)|file_put_contents|\bput\("
+    r"|\.(?:rename|replace|unlink|touch)\(|\bos\.remove\(|\bshutil\.|\bfileinput\b"
+)
+
+
+def _written_by_a_script(call: ToolCall, command: str, cwd: str) -> tuple[str, ...]:
+    """The files `python3 - <<'PY' … p.write_text(…)` changed. Its own words do not say: a path can be built
+    out of anything. So three things have to agree: Claude Code recorded that the file changed while the
+    command ran (`ToolCall.wrote`), the script names the file, and the script writes. The record alone is
+    not enough, because another session may change a file at that moment, and it would be blamed on this one.
+
+    Measured 2026-12-15 over 681 changes to project code in real sessions: 392 were made this way, and 13
+    of those were seen.
+    """
+    if not call.wrote:
+        return ()
+    text, part = inline_programs(command)
+    if not _SCRIPT_WRITES.search(text):
+        return ()
+    project = Place(cwd)
+    found = []
+    for path in call.wrote:
+        name = re.split(r"[\\/]", path)[-1]
+        if name and project.within(path) and re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", text):
+            found.append(_target(_norm_path(path, cwd), part))
+    return tuple(found)
+
+
+def inline_programs(command: str) -> tuple[str, int]:
+    """The text of every script `command` carries and runs, and which part of it runs the last; "" and -1
+    when it carries none."""
+    try:
+        segments = split_shell_segments(strip_heredoc_bodies(command))
+    except ValueError:
+        return "", -1
+    programs: list[str] = []
+    saved: set[str] = set()  # `cat > /tmp/edit.py <<'PY' … PY; python3 /tmp/edit.py`: written, then run
+    part = -1
+    for index, tokens in enumerate(segments):
+        argv = _normalise_argv(_drop_redirections(tokens)) or []
+        program = _inline_script(argv)
+        if program is None and argv and argv[0] in _INLINE_FLAGS and not saved.isdisjoint(argv[1:]):
+            program = ""
+        saved.update(target for target in _write_targets(tokens) if _SCRIPT_FILE.fullmatch(target))
+        if program is not None:
+            programs.append(program or "\n".join(_heredoc_bodies(command)))
+            part = index
+    return "\n".join(programs), part
 
 
 def bash_edit_targets(command: str, cwd: str, start: str = "") -> tuple[str, ...] | None:
@@ -3698,12 +3754,27 @@ def _classify_segment(tokens: list[str], declared: Declared | None = None) -> Ba
         if own is not None:
             return own
     kind = _classify_argv(argv, tokens)
+    if kind in ("test", "check") and _ASKS_ABOUT_THE_TOOL & set(argv):
+        return "read"  # `pytest --version` runs no test
+    if kind == "unclassified" and _asked_to_check(argv):
+        kind = "check"
     if declared is not None and kind not in ("test", "check") and declared.required(argv) is not None:
         return "check"  # a command that must pass verifies something, whatever it is otherwise
     # `cat a > b` read `a` and wrote `b`. Output to /dev/null or a stream writes nothing.
     if kind in ("read", "neutral") and _redirects_output_to_a_file(tokens):
         return "write"
     return kind
+
+
+_ASKS_ABOUT_THE_TOOL = frozenset({"--version", "--help"})
+_SCRIPT_FILE = re.compile(r"[^-].*\.(?:py|sh|bash|js|mjs|cjs|ts|rb|pl|php)", re.I | re.S)
+
+
+def _asked_to_check(argv: list[str]) -> bool:
+    """`python scripts/gen_page.py --check`, `./stamp.sh --check`: a script of the project's own, told to
+    check. The flag is what formatters and generators everywhere take to compare, change nothing, and fail
+    on a difference. The script comes first: `node --check a.js` is Node's own."""
+    return any(_SCRIPT_FILE.fullmatch(word) for word in argv[:2]) and "--check" in argv
 
 
 _DISCARD_TARGETS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"})
