@@ -595,7 +595,8 @@ class ToolCall:
     wrote: tuple[str, ...] = ()
     """For a shell command: the repository files that changed while it ran (`bashEditDiff`), whether it
     changed them or something else did at the same moment. Never evidence by itself. Empty when it was
-    not recorded, which says nothing."""
+    not recorded, which says nothing: it is kept in auto mode and `bypassPermissions` mode, or when the user's
+    settings ask for it, and Claude Code calls it best effort."""
     created: tuple[str, ...] = ()
     """Those of `wrote` that were not there before."""
     exit_known: bool | None = None

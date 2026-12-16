@@ -64,7 +64,7 @@ _FRAMEWORK_CHECKS = frozenset({
 })
 #: What in a command says the hook was skipped, or pointed somewhere else.
 _SKIPPED = re.compile(r"(?:^|\s)(?:HUSKY=0|SKIP=|LEFTHOOK=0|PRE_COMMIT_ALLOW_NO_CONFIG=)|core\.hooksPath|GIT_CONFIG")
-_HOOK_PATH = re.compile(r"hooks/pre-commit|\.husky/|\.pre-commit-config|core\.hooksPath|\bhooksPath\b")
+_HOOK_PATH = re.compile(r"hooks[/\\]+pre-commit|\.husky[/\\]|\.pre-commit-config|core\.hooksPath|\bhooksPath\b")
 
 
 def _hook_file(cwd: str) -> tuple[Path, Path, bool] | None:
@@ -342,7 +342,7 @@ def _sets_a_value(args: list[str]) -> bool:
 def transcript_touches_the_hook(path: Path, cwd: str) -> bool:
     """`touches_the_hook` over a whole transcript, reading only the lines that name one of its files: for
     the Stop hook, which reads the end of a long one."""
-    session = _calls_naming(Path(path), cwd, (b"pre-commit", b".husky/", b"hooksPath"))
+    session = _calls_naming(Path(path), cwd, (b"pre-commit", b".husky", b"hooksPath"))
     return session is not None and touches_the_hook(session.tool_calls)
 
 

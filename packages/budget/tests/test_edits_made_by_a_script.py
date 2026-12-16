@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -206,6 +207,14 @@ def test_a_script_every_commit_has_to_pass_is_a_check(repo: Path) -> None:
 def test_looking_at_the_commit_hook_is_not_changing_it(repo: Path, command: str, changes: bool) -> None:
     """A session that had printed the hook once lost the credit for every commit after it."""
     assert touches_the_hook(read_claude_code(_transcript(repo, [(command, "ok", ())])).tool_calls) is changes
+
+
+@pytest.mark.parametrize("path", ["/w/p/.git/hooks/pre-commit", r"C:\w\p\.git\hooks\pre-commit", r"C:\w\p\.husky\pre-commit"])
+def test_a_hook_written_by_the_write_tool_is_changed_on_every_platform(repo: Path, path: str) -> None:
+    call = read_claude_code(_transcript(repo, [("ls", "", ())])).tool_calls[0]
+    assert touches_the_hook([replace(call, name="Write", input={"file_path": path, "content": "x"})])
+    other = path.replace("pre-commit", "app.py").replace(".husky", "src")
+    assert not touches_the_hook([replace(call, name="Write", input={"file_path": other, "content": "x"})]), "the control"
 
 
 @pytest.mark.parametrize(("command", "at"), [

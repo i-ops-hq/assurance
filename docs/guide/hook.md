@@ -7,7 +7,7 @@ every hook message with "Stop says", so the hook names its level first, and ther
 |---|---|---|
 | **note** | This turn edited code and no test or check has passed since. It names the command to run: every command your project says must pass, else the last test the session ran here that passed, else the last one it ran. | You. Claude is not asked anything, so the session is not kept going. Said once per stretch of untested edits, until something passes. |
 | **suggested review** | The last test or check after the last code edit failed; a path your project protects was changed without your last prompt naming it; or Claude's last message says the tests pass when nothing verified the edit, or right after a test that failed. | You, and with `--nudge` Claude: fix it, or say plainly why not. |
-| **stop and check** | The turn pushed, merged, published, deployed, ran a migration or committed on main, while code edited before it (with Edit or Write, or with `sed -i`, `>`, `git apply` and the like) had no test or check after it that visibly passed, or while a command your project says must pass, or a test your last prompt names, had not passed after it. | You, and with `--nudge` Claude: verify it before anything builds on it. |
+| **stop and check** | The turn pushed, merged, published, deployed, ran a migration or committed on main, while code edited before it (with Edit or Write, or with `sed -i`, `>`, `git apply`, a script and the like) had no test or check after it that visibly passed, or while a command your project says must pass, or a test your last prompt names, had not passed after it. | You, and with `--nudge` Claude: verify it before anything builds on it. |
 
 A failure is shown as the runner printed it: the test that failed and its count line, such as
 `tests/test_invoice.py::test_eur_rounding; 1 failed, 11 passed in 0.33s`. Work done by Claude's
@@ -45,8 +45,13 @@ An edit is an edit however it was made: with Claude's Edit and Write tools, with
 a script inside a command (`python3 - <<'PY' … p.write_text(…)`). For a script, three things have to agree:
 Claude Code recorded that the file changed while the command ran, the script names the file, and the script
 writes. The record alone is not enough, because another session may have changed the file at that moment.
-Claude Code keeps that record from version 2.1.271. A file written by a generator the command only names
-(`python scripts/build.py`) is not seen.
+A file written by a generator the command only names (`python scripts/build.py`) is not seen.
+
+Claude Code 2.1.269 and later keeps that record in auto mode and `bypassPermissions` mode, when it tells
+Claude to edit files through Bash. In the other modes Claude normally edits with its own tools, which are
+always seen, and a script's edit is not recorded unless your user settings have
+[`"bashEditDiffEnabled": true`](https://code.claude.com/docs/en/settings-reference#basheditdiffenabled).
+Without a record, an edit made by a script is not counted. Claude Code calls the record best effort.
 
 Otherwise it stays quiet: edits to prose and assets (`.md`, images, `LICENSE`, …) and to an editor's or
 agent's own settings (`.claude/*.json`, `.vscode/*.json`) need no test. It says
@@ -57,10 +62,10 @@ command prints itself (`echo "exit=$?"`), or reported as unknown.
 A script of your own that was told to check (`python scripts/build.py --check`) counts as a check.
 
 A commit that went through your git pre-commit hook counts as checked when that hook runs a test, a check, or
-a script in your repository that can refuse, and would have stopped the commit. Plain shell hooks, husky and the pre-commit framework are read. It does
-not count when the commit skipped the hook (`--no-verify`, `HUSKY=0`), when the hook ignores the failure or
-can finish before the check, or when the session changed the hook itself. A formatter such as `ruff format`
-is not a check unless it was asked to check (`--check`).
+a script in your repository that can refuse, and would have stopped the commit. Plain shell hooks, husky and
+the pre-commit framework are read. It does not count when the commit skipped the hook (`--no-verify`,
+`HUSKY=0`), when the hook ignores the failure or can finish before the check, or when the session changed the
+hook itself. A formatter such as `ruff format` is not a check unless it was asked to check (`--check`).
 
 Each command is read from where it ran, from the folder the shell was in and through `cd`,
 `pushd` and `git -C`: an edit, a test, a commit or a push in another repository, or in one nested in
@@ -133,14 +138,14 @@ flag has not been checked against its exit status.
 {
   "hooks": {
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "uvx --offline assurance@0.1.47 audit --hook --nudge" }] }
+      { "hooks": [{ "type": "command", "command": "uvx --offline assurance@0.1.48 audit --hook --nudge" }] }
     ]
   }
 }
 ```
 
 Put it in `~/.claude/settings.json` for every project, or `.claude/settings.json` for one. Leave out
-`--nudge` to be told without Claude being asked. Run `uvx assurance@0.1.47 --version` once first:
+`--nudge` to be told without Claude being asked. Run `uvx assurance@0.1.48 --version` once first:
 `--offline` runs the copy uv already has, so the hook never waits on PyPI.
 
 The version is pinned on purpose. A hook runs after every turn in every project, so it should run a
