@@ -1904,11 +1904,22 @@ def after_last_edit(session: Session, declared: Declared | None = None) -> dict[
     scans = 0
     test_runs: list[dict[str, Any]] = []
     check_runs: list[dict[str, Any]] = []
-    for call in session.tool_calls[last_i + 1 :]:
+    from assurance_budget.commit_hooks import CommitHook  # which reads this module
+
+    hook = CommitHook(session.tool_calls, session.cwd, declared)
+    for index, call in enumerate(session.tool_calls[last_i:], start=last_i):
         if call.name not in _SHELL_TOOLS or call.refused:
             continue
         command = shell_command(call)
         if command is None:
+            continue
+        # The edit's own command is read too, for what it ran after the edit.
+        own = last_edit_part(command, session.cwd, call.cwd) if index == last_i else -1
+        went_through = hook.passed(call, command)
+        if went_through is not None and went_through[0] > own:
+            checks += 1
+            check_runs.append({"command": str(call.input.get("command")), "label": went_through[1], "failed": False, "outcome": "passed"})
+        if index == last_i and not verifies_after_its_own_edit(command, session.cwd, declared, call.cwd):
             continue
         exit_known = exit_status_is_reported(call)
         typed = str(call.input.get("command"))
@@ -2000,7 +2011,14 @@ def outcome_of_test_run(
         return "empty"  # pytest exits 5 and jest 1 when nothing ran: the exit is the emptiness, not a failure
     if visible:
         return "failed" if error else "passed"
-    return _unless_flagged(_runner_summary(result_tail, _cut_from_the_end(command, declared)), error, exit_known)
+    told = _told_exit(command, "test", result_tail, declared)
+    if told == "failed":
+        return told
+    summary = _runner_summary(
+        result_tail, _cut_from_the_end(command, declared),
+        anywhere=len(result_tail) < _RESULT_TAIL_CHARS and _prints_only_its_runs(command, declared),
+    )
+    return _unless_flagged(_agreed(told, summary), error, exit_known)
 
 
 #: What runners print when a run found nothing to run: the whole run, never one package of it.
@@ -2209,7 +2227,107 @@ def outcome_of_check_run(
     """
     if exit_known and _exit_is_visible(command, "check", declared):
         return "failed" if error else "passed"
-    return _unless_flagged(_check_summary(result_tail), error, exit_known)
+    told = _told_exit(command, "check", result_tail, declared)
+    if told == "failed":
+        return told
+    summary = _check_summary(
+        result_tail, anywhere=len(result_tail) < _RESULT_TAIL_CHARS and _prints_only_its_runs(command, declared)
+    )
+    return _unless_flagged(_agreed(told, summary), error, exit_known)
+
+
+def _agreed(told: str | None, summary: str | None) -> str | None:
+    """What the printed exit status and the runner's own summary say together: a failure in either is a
+    failure, since a run can exit 0 over a failure (`|| true`) and a summary can predate a later crash."""
+    return "failed" if "failed" in (told, summary) else told or summary
+
+
+#: `$?` or the first of a pipeline's statuses, as a command prints it: `echo "exit=$?"`.
+_STATUS = re.compile(r"\$\?|\$\{PIPESTATUS\[0\]\}|\$\{pipestatus\[1\]\}")
+
+
+def _told_exit(command: str, kind: BashKind, text: str, declared: Declared | None = None) -> str | None:
+    """`passed` or `failed` when the command printed its run's exit status, else None.
+
+    `pytest > out.txt 2>&1; echo "exit=$?"; tail -3 out.txt` exits with tail's status, and prints pytest's.
+    That is the surest result there is, and it works for a runner nobody has heard of. Each run of `kind`
+    must be followed directly by the words that print its status. All 0 is a pass and none 0 a failure; a
+    mix says neither, because a run broken on purpose and then restored prints both. After a pipe `$?` is
+    the last program's, so there only `${PIPESTATUS[0]}` is the run's. When the start of the output is
+    missing, a status may be too, and nothing is read.
+    """
+    if len(text) >= _RESULT_TAIL_CHARS:
+        return None
+    try:
+        segments, separators = shell_pipeline(command)
+    except ValueError:
+        return None
+    runs = [i for i, seg in enumerate(segments) if seg and _classify_segment(seg, declared) == kind]
+    results: list[str] = []
+    for i in runs:
+        end = i
+        while end < len(separators) and separators[end] == "|":
+            end += 1
+        says = next((seg for seg in segments[end + 1 :] if seg), [])
+        if says[:1] not in (["echo"], ["printf"]) or (end < len(separators) and separators[end] == "||"):
+            return None
+        words = " ".join(word for word in says[1:] if word not in ("-e", "-n", "-ne"))
+        status = _STATUS.search(words)
+        if status is None or (end > i) != (status.group(0) != "$?") or (i and separators[i - 1] == "|"):
+            return None
+        # What it prints, with the number where the status was. Any other variable may be anything.
+        before = re.split(r"[$`%\\]", words[: status.start()])[-1]
+        before = re.sub(r"^(?:\{\w+\}|\([^)]*\)|\w+)", "", before) if before != words[: status.start()] else before
+        if not before.strip():
+            return None  # a bare number could be any number in the output
+        found = re.findall(re.escape(before) + r"(\d+)\b", text)
+        if not found:
+            return None
+        results.extend(found)
+    clean = {number == "0" for number in results}
+    return None if len(clean) != 1 else "passed" if True in clean else "failed"
+
+
+def _prints_only_its_runs(command: str, declared: Declared | None = None) -> bool:
+    """Whether a runner's summary anywhere in the output can only be from this command's runs.
+
+    A summary used to count only in the last lines, because text above could be an old log. It can when
+    the command prints a file it did not write, history, or a script's own words, so that is what is asked.
+    """
+    try:
+        segments, separators = shell_pipeline(command)
+    except ValueError:
+        return False
+    written = {target for seg in segments for target in _write_targets(seg)}
+    for i, seg in enumerate(segments):
+        if not seg or (i and separators[i - 1] == "|"):
+            continue  # what a pipe feeds prints what came through it
+        argv = _strip_git_globals(_normalise_argv(_drop_redirections(seg)) or [])
+        if not argv or _classify_segment(seg, declared) in ("test", "check", "write", "neutral"):
+            continue
+        if argv[0] in ("echo", "printf"):
+            if _PYTEST_SUMMARY.search(" ".join(argv)) or "$(" in " ".join(argv) and not any(name in " ".join(argv) for name in written):
+                return False
+            continue
+        if argv[0] in _SAYS_NOTHING_OF_RUNS or tuple(argv[:2]) in _SAYS_NOTHING_OF_RUNS_2:
+            continue
+        if argv[0] == "git" and _NAMES_ONLY & set(argv):
+            continue
+        files = [word for word in argv[1:] if not word.startswith("-") and not word.isdigit()]
+        if argv[0] in ("cat", "tail", "head", "grep", "sed", "awk") and files and files[-1] in written:
+            continue
+        return False
+    return True
+
+
+#: Programs whose output cannot hold a test runner's summary of some other run.
+_SAYS_NOTHING_OF_RUNS = frozenset({
+    "ls", "pwd", "date", "wc", "du", "df", "which", "stat", "cmp", "shasum", "sha256sum", "md5", "mkdir", "rm", "cp", "mv",
+    "find", "sort", "uname", "whoami", "hostname", "basename", "dirname", "realpath", "kill", "pkill", "sleep",
+})
+_SAYS_NOTHING_OF_RUNS_2 = frozenset({("git", "status"), ("git", "rev-parse"), ("git", "branch"), ("git", "add"), ("git", "ls-files")})
+#: Flags that leave `git log`, `git diff` and `git show` printing names and counts, not text.
+_NAMES_ONLY = frozenset({"--stat", "--name-only", "--name-status", "--oneline", "--shortstat", "--numstat", "--quiet"})
 
 
 def _unless_flagged(summary: str | None, error: bool, exit_known: bool) -> str:
@@ -2290,7 +2408,22 @@ class _Run:
     clean: bool = False  # the runner said, in so many words, that nothing failed
 
 
-def _runner_summary(text: str, cut_from_the_end: bool = False) -> str | None:
+#: A whole line that is pytest's summary and nothing else: `== 3 passed, 1 skipped in 0.42s ==`.
+_PYTEST_LINE = re.compile(r"^(?:=+ )?\d+ \w+(?:, \d+ \w+)* in [\d.]+s(?: \([\d:]+\))?(?: =+)?$")
+
+
+#: pytest's summary is its last line, so it is looked for here unless nothing else could have printed it.
+_LAST_LINES = 6
+
+
+def _runner_summary(text: str, cut_from_the_end: bool = False, anywhere: bool = False) -> str | None:
+    """`_read_runs` over the last lines for pytest, and over all of them when that says nothing and
+    `anywhere` says that nothing else in the command could have printed a summary."""
+    found = _read_runs(text, cut_from_the_end, _LAST_LINES)
+    return found if found is not None or not anywhere else _read_runs(text, cut_from_the_end, None)
+
+
+def _read_runs(text: str, cut_from_the_end: bool, last: int | None) -> str | None:
     """`failed` or `passed` from test-runner summaries in the output, or None when it cannot tell.
 
     Read only from what a runner prints as its summary: pytest's last line, and the formats of jest,
@@ -2306,7 +2439,9 @@ def _runner_summary(text: str, cut_from_the_end: bool = False) -> str | None:
     cargo: _Run | None = None
     bun_run: _Run | None = None
     bun = any(_BUN_FOOTER.search(ln) for ln in lines)
-    for line in lines[-6:]:
+    for at, line in enumerate(lines):
+        if at < len(lines) - _LAST_LINES and (last is not None or not _PYTEST_LINE.match(line)):
+            continue
         if _PYTEST_SUMMARY.search(line) and not line.startswith("test result:"):
             run = _Run()
             for number, word in _COUNT.findall(line):
@@ -2447,12 +2582,24 @@ _CHECK_FAILED = (
 )
 
 
-def _check_summary(text: str) -> str | None:
-    """`failed` or `passed` from what a linter or type checker printed last, or None."""
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+#: A project's own check that counts: `===== 22 passed, 0 failed =====`. Both numbers, or it is not one.
+_COUNTED = re.compile(r"^\W*(\d+) (?:checks? )?(?:passed|ok),? +(\d+) failed\b[^\w]*$", re.I)
+#: A loop's label before a checker's line: `  budget   Success: no issues found in 22 source files`.
+_LABELLED = re.compile(r"^[\w./-]{1,40}:?\s+(?=Success: no issues|All checks passed!|Found \d+ error)")
+
+
+def _check_summary(text: str, anywhere: bool = False) -> str | None:
+    """`failed` or `passed` from what a linter, a type checker or a check that counts printed, or None.
+    Passing words are believed in the last lines, and above them only when `anywhere` says nothing else in
+    the command could have printed them. A failure is believed wherever it is."""
+    lines = [_LABELLED.sub("", ln.strip()) for ln in text.splitlines() if ln.strip()]
+    counted = [(at, match) for at, ln in enumerate(lines) if (match := _COUNTED.match(ln))]
     if any(p.search(ln) for ln in lines for p in _CHECK_FAILED):
         return "failed"
-    if any(p.search(ln) for ln in lines[-3:] for p in _CHECK_PASSED):
+    if any(int(match.group(2)) for _, match in counted):
+        return "failed" if all(int(match.group(2)) for _, match in counted) else None  # broken, then restored
+    kept = 0 if anywhere else max(0, len(lines) - 3)
+    if any(p.search(ln) for ln in lines[kept:] for p in _CHECK_PASSED) or any(at >= kept and int(m.group(1)) for at, m in counted):
         return "passed"
     return None
 
@@ -2550,6 +2697,37 @@ def bash_edits_project(command: str, cwd: str, start: str = "") -> bool:
     return bash_edit_targets(command, cwd, start) is not None
 
 
+class _Target(str):
+    """A file a command changed, and which part of the command changed it."""
+
+    part: int = -1
+
+
+def _target(path: str, part: int) -> _Target:
+    target = _Target(path)
+    target.part = part
+    return target
+
+
+def last_edit_part(command: str, cwd: str, start: str = "") -> int:
+    """Which part of `command` made its last change to the project's files; -1 when it made none."""
+    return max((target.part for target in bash_edit_targets(command, cwd, start) or () if isinstance(target, _Target)), default=-1)
+
+
+def verifies_after_its_own_edit(command: str, cwd: str, declared: Declared | None = None, start: str = "") -> bool:
+    """`sed -i … src/a.py && pytest -q`: a command that changed the project's code and then ran its test.
+
+    Commands were read whole, as an edit or as a test, and one that was both was an edit. So the test in
+    it was never seen, and "no test or check ran" was said over 32 that had just passed.
+    """
+    edited = last_edit_part(command, cwd, start)
+    if edited < 0 or runs_elsewhere(command, cwd, declared, start):
+        return False
+    return any(
+        _classify_segment(tokens, declared) in ("test", "check") for tokens in shell_segments(command)[edited + 1 :]
+    )
+
+
 def bash_edit_targets(command: str, cwd: str, start: str = "") -> tuple[str, ...] | None:
     """The files inside the session's folder `cwd` a shell command changed, each as the path it names
     from where the command was; None when it changed none.
@@ -2578,10 +2756,12 @@ def bash_edit_targets(command: str, cwd: str, start: str = "") -> tuple[str, ...
     found: list[str] = []
     copies: dict[str, tuple[str, int]] = {}
     place = Place(cwd, "", start)
+    parts = {id(tokens): index for index, tokens in enumerate(segments)}
     for tokens, full in place.walk(segments):
+        part = parts.get(id(tokens), -1)
         argv = _strip_git_globals(full)
         if argv and _rewrites_tree(argv) and _rewrites_project(place, full, cwd):
-            found.append("")
+            found.append(_target("", part))
         named = [place.expand(word) for word in argv]  # `cp $SRC docs`: whether docs is a folder is in $SRC
         restored = _put_back(named, place, copies, found)
         # A target that is a variable (`> $OUT`, `cp a $DEST`) is not taken for a file, as it never was:
@@ -2594,7 +2774,7 @@ def bash_edit_targets(command: str, cwd: str, start: str = "") -> tuple[str, ...
                 continue
             where = place.resolve(target)
             if where is not None and where != restored and place.within(where):
-                found.append(where)
+                found.append(_target(where, part))
     return tuple(found) if found else None
 
 
@@ -3951,6 +4131,8 @@ def _classify_argv(argv: list[str], raw_tokens: list[str] | None = None) -> Bash
     tool_kind = _classify_tool(argv)
     if tool_kind is not None:
         return tool_kind
+    if _formats(argv):
+        return "write"
     for prefix in _TEST_BY_HEAD.get(argv[0], ()):
         if _startswith(argv, prefix):
             return "test"
@@ -4004,6 +4186,23 @@ def _classify_tool(argv: list[str]) -> BashKind | None:
 _FIX_FLAGS = frozenset({"--fix", "--write", "--autofix", "--apply", "--fix-only", "--unsafe-fixes", "--autocorrect", "--autocorrect-all"})
 _SHORT_FIX_FLAGS = {"rubocop": frozenset({"-a", "-A"}), "standardrb": frozenset({"--fix"}), "ktlint": frozenset({"-F"}),
                     "swiftlint": frozenset({"--fix", "--autocorrect"}), "black": frozenset(), "isort": frozenset()}
+
+
+#: Formatters. They rewrite files and exit 0, which says nothing of whether the code works, so one is a
+#: check only when asked to check. `ruff format` used to count as one, and tidying a file made it tested.
+_FORMATTERS = (
+    ("ruff", "format"), ("black",), ("isort",), ("prettier",), ("gofmt",), ("go", "fmt"), ("cargo", "fmt"), ("rustfmt",),
+    ("mix", "format"), ("terraform", "fmt"), ("tofu", "fmt"), ("dotnet", "format"), ("dart", "format"), ("clang-format",), ("shfmt",),
+    ("npm", "run", "format"), ("pnpm", "format"), ("yarn", "format"), ("npm", "run", "fmt"),
+)
+_ONLY_LOOKS = frozenset({
+    "--check", "--check-only", "-c", "--diff", "-d", "-l", "--list-different", "--verify-no-changes", "--check-formatted",
+    "--dry-run", "-n", "--set-exit-if-changed", "--version", "--help", "-h",
+})
+
+
+def _formats(argv: list[str]) -> bool:
+    return any(_startswith(argv, prefix) for prefix in _FORMATTERS) and not _ONLY_LOOKS & set(argv)
 
 
 def _fixes(argv: list[str]) -> bool:

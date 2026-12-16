@@ -60,6 +60,7 @@ from assurance_budget.sessions import (
     exit_status_is_reported,
     failure_evidence,
     is_scan,
+    last_edit_part,
     names_only_outside,
     outcome_of_check_run,
     outcome_of_test_run,
@@ -69,7 +70,9 @@ from assurance_budget.sessions import (
     split_shell_segments,
     strip_heredoc_bodies,
     tree_rewrites,
+    verifies_after_its_own_edit,
 )
+from assurance_budget.commit_hooks import CommitHook
 from assurance_budget.consequence import Consequence, consequence
 from assurance_budget.world import settled
 
@@ -250,6 +253,7 @@ def verdicts(session: Session, declared: Declared | None = None) -> list[Verdict
     last_pass: _Run | None = None
     shipped: dict[str, tuple[str, float | None, tuple[str, ...], _Run | None, int]] = {}
     edited_at_all = False
+    hook = CommitHook(calls, session.cwd, declared)
 
     for i, call in enumerate(calls):
         if call.refused:
@@ -258,11 +262,12 @@ def verdicts(session: Session, declared: Declared | None = None) -> list[Verdict
         if edited is not None:
             pending.add(edited, call.at, i, call.seq)
             edited_at_all = True
-            continue
         command = shell_command(call) if call.name in _SHELL_TOOLS else None
         if command is None:
             continue
-        run = _verification(call, command, declared, session.cwd)
+        run = _run_of(call, command, declared, session.cwd, hook, edited=edited is not None)
+        if edited is not None and run is None:
+            continue
         if run is not None and not run.elsewhere and run.outcome == "passed" and run.noun != "scan":
             # A scan checks something other than the code edited, so its passing verifies no edit.
             pending = _Edits()
@@ -309,11 +314,14 @@ def _evidence(run: _Run | None) -> str:
     return ", ".join(parts + ([when] if when else []))
 
 
-def stop_notice(session: Session, declared: Declared | None = None, *, set_aside: bool = False) -> Notice | None:
+def stop_notice(
+    session: Session, declared: Declared | None = None, *, set_aside: bool = False, hook_touched: bool = False
+) -> Notice | None:
     """What the Stop hook should say after the session's latest turn; None when nothing is at stake.
 
     `set_aside` says the project's `.assurance/config.toml` declares something under `[audit]` that
     is not being used, because this session changed the file: the turn that changed it is told so.
+    `hook_touched` says the session changed the repository's commit hook in lines that are not in `session`.
     """
     boundary = max(session.prompts[-1:] + session.notices[-1:], default=-1)
     told = session.notices[-1] if session.notices else -1
@@ -336,6 +344,7 @@ def stop_notice(session: Session, declared: Declared | None = None, *, set_aside
     protected: list[tuple[int, str]] = []  # (line, path): changed since the last prompt, protected, not asked for
     since_prompt = asked.prompt.seq if asked.prompt is not None else -1
     shipped: tuple[ToolCall, str, list[_Finding], list[tuple[int, str]], dict[str, int], list[str]] | None = None
+    hook = CommitHook(calls, session.cwd, declared, hook_touched)
     for i, call in enumerate(calls):
         if call.refused:
             continue
@@ -347,11 +356,12 @@ def stop_notice(session: Session, declared: Declared | None = None, *, set_aside
             last_edit = (edited, call.at, i, call.seq)
             runs.clear()
             anywhere.clear()
-            continue
         command = shell_command(call) if call.name in _SHELL_TOOLS else None
         if command is None:
             continue
-        run = _verification(call, command, declared, session.cwd)
+        run = _run_of(call, command, declared, session.cwd, hook, edited=edited is not None)
+        if edited is not None and run is None:
+            continue
         if run is not None:  # a test that failed errored, and is still a test
             if not run.elsewhere:
                 every.append(run)
@@ -361,7 +371,8 @@ def stop_notice(session: Session, declared: Declared | None = None, *, set_aside
                     runs.append(run)
             if run.outcome == "passed" and not run.elsewhere and run.noun != "scan":  # a scan checks something else
                 pending.paths.clear()
-                passes.append(i)
+                if edited is None or "" not in (bash_edit_targets(command, session.cwd, call.cwd) or ("",)):
+                    passes.append(i)  # not one that also changed files it does not name: what it passed on is unknown
             # A run elsewhere is read on, as any other command, and so is one that also ships:
             # `terraform validate && terraform apply`, `go build ./... && git push`.
             if not run.elsewhere and (call.error or not ship_action(command, call.branch, session.cwd, call.cwd)):
@@ -993,7 +1004,25 @@ def _code_edit(call: ToolCall, cwd: str) -> str | None:
 
 def _is_not_code(path: str) -> bool:
     pure = PureWindowsPath(path) if "\\" in path else PurePosixPath(path)
+    if ".git" in pure.parts and "hooks" not in pure.parts:
+        return True  # git's own notes about the repository, such as `.git/info/exclude`
     return pure.suffix.lower() in NOT_CODE_SUFFIXES or pure.name in NOT_CODE_NAMES
+
+
+def _run_of(
+    call: ToolCall, command: str, declared: Declared | None, cwd: str, hook: CommitHook, *, edited: bool
+) -> _Run | None:
+    """The test or check a command ran, or the one the commit hook ran for it. When the command also
+    `edited` the project, only what it ran after that edit."""
+    own = last_edit_part(command, cwd, call.cwd) if edited else -1
+    run = _verification(call, command, declared, cwd) if not edited or verifies_after_its_own_edit(command, cwd, declared, call.cwd) else None
+    if run is not None and run.outcome == "passed" and not run.elsewhere and run.noun != "scan":
+        return run
+    went_through = hook.passed(call, command)
+    if went_through is not None and went_through[0] > own:
+        # Its own noun, so it never stands in for a linter that failed just before: `_failing`.
+        return _Run(call.seq, "commit hook", went_through[1], "passed", command, call.at, call.result_tail)
+    return run
 
 
 def _verification(call: ToolCall, command: str, declared: Declared | None, cwd: str = "") -> _Run | None:

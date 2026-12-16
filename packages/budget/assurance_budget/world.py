@@ -136,11 +136,12 @@ def _same(call: ToolCall, cwd: str, path: str) -> bool:
 
 
 def _content_before(calls: Sequence[ToolCall], cwd: str, path: str, first: int, passed: int) -> str | None:
-    """`path` as it was when `calls[passed]` ran: what the first tool edit after it found on disk; else,
-    for a file changed by a command, the session's last commit of it before then, from git."""
+    """`path` as it was when `calls[passed]` passed: what the first tool edit after it found on disk; else,
+    for a file changed by a command, the session's last commit of it before then, from git. `calls[passed]`
+    may have edited `path` itself and then tested it: it passed on that text, not the one before."""
     if calls[first].name in _CHANGE_TOOLS and calls[first].before is not None:
         return calls[first].before
-    earlier = [i for i in range(passed) if _same(calls[i], cwd, path) and not calls[i].error and not calls[i].refused]
+    earlier = [i for i in range(passed + 1) if _same(calls[i], cwd, path) and not calls[i].error and not calls[i].refused]
     if earlier and calls[earlier[-1]].name in _CHANGE_TOOLS and calls[earlier[-1]].after is not None:
         return calls[earlier[-1]].after
     if earlier:  # changed by a command before the check: as the session's next commit after that change left it

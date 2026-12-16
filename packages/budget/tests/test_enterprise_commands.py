@@ -49,7 +49,7 @@ from assurance_budget.sessions import classify_bash
     ("pnpm vitest run", "test"),
     ("npm run build", "unclassified"),
     ("npm run lint:fix", "unclassified"),  # a fixer writes files; it checks nothing
-    ("npm run format", "unclassified"),
+    ("npm run format", "write"),
     ("npm run format:check", "check"),
     ("npm install", "write"),
     # make and just targets by name

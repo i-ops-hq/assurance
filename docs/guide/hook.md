@@ -43,8 +43,16 @@ machine, over the last 30 days by default; nothing is sent anywhere.
 
 Otherwise it stays quiet: edits to prose and assets (`.md`, images, `LICENSE`, …) need no test. It says
 each finding once. A test piped into `tail` or followed by `; echo` doesn't count as passed: its exit
-status is the other command's, so the result is read from the runner's summary line or reported as
-unknown. Each command is read from where it ran, from the folder the shell was in and through `cd`,
+status is the other command's, so the result is read from the runner's summary line, or from a status the
+command prints itself (`echo "exit=$?"`), or reported as unknown.
+
+A commit that went through your git pre-commit hook counts as checked when that hook runs a test or check
+and would have stopped the commit. Plain shell hooks, husky and the pre-commit framework are read. It does
+not count when the commit skipped the hook (`--no-verify`, `HUSKY=0`), when the hook ignores the failure or
+can finish before the check, or when the session changed the hook itself. A formatter such as `ruff format`
+is not a check unless it was asked to check (`--check`).
+
+Each command is read from where it ran, from the folder the shell was in and through `cd`,
 `pushd` and `git -C`: an edit, a test, a commit or a push in another repository, or in one nested in
 your project's folder, is not counted as your project's, and a commit after `git checkout -b` is not
 on main. `assurance audit` still reports everything, whether the hook spoke or not.

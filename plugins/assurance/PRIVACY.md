@@ -22,6 +22,9 @@ same way; the difference is only when it runs.
   `composer.json`, `deno.json`, to learn which of its scripts run tests.
 - **The names of files at the project's top and one folder down**, and whether each can be run, to
   recognise one named like a test or check, such as `check-site.sh`. It does not open them.
+- **The repository's git pre-commit hook**, only when the session made a commit: the hook script, husky's
+  `.husky/pre-commit` or `.pre-commit-config.yaml`, and `git rev-parse`, read-only, to find them. It reads
+  which checks a commit goes through and runs none of them.
 - **The project's code graph and CODEOWNERS**, only when the hook is about to say something: a
   `graphify-out/graph.json` another tool wrote, if there is one, and `CODEOWNERS`, to say what the
   change reaches and who owns it.

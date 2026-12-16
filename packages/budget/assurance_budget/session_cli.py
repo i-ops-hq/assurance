@@ -43,6 +43,7 @@ from assurance_budget.compaction import repeated_across_compaction
 from assurance_budget.otel import TRACE_SOURCE, is_trace, read_trace
 from assurance_budget.outcome import outcome, outcome_lines
 from assurance_budget.record import RunRecord, is_run_record, model_lines, model_summary, read_run_record
+from assurance_budget.commit_hooks import transcript_touches_the_hook
 from assurance_budget.project_checks import commands_named, learn_line, run_but_undeclared, undeclared_reason
 from assurance_budget.sessions import (
     Declared,
@@ -134,7 +135,10 @@ def run_hook(stdin_text: str, *, nudge: bool = False) -> int:
         declared = with_learned(declared, _project_dir(session), changed)
         if not whole and needs_earlier_lines(session, declared, set_aside=set_aside):
             session, whole = read_claude_code(transcript), True
+        # Asked only when something would be said: a commit may have gone through a hook this session wrote.
         notice = stop_notice(session, declared, set_aside=set_aside)
+        if notice is None and not whole and transcript_touches_the_hook(transcript, session.cwd):
+            notice = stop_notice(session, declared, set_aside=set_aside, hook_touched=True)
         if notice is not None and (notice.level == NOTE or notice.once_per_stretch) and not whole and stretch_may_predate(session, declared):
             # A note is said once per stretch of untested edits, and this stretch began before the
             # lines read. Whether a note was said before them is looked for, not parsed for: reading a
